@@ -87,7 +87,7 @@ for what, rr in (('an unknown class', row('x', 'nope')), ('an unknown override k
     except ValueError:
         check(what + ' is refused', True)
 shipped = M.load_manifest(os.path.join(HERE, 'materials.csv'))
-check('materials.csv: every row resolves', all(M.resolve(q['pattern'], 'world', shipped, classes) for q in shipped), f'{len(shipped)} rows')
+check('materials.csv: every row resolves', all(M.resolve(q['pattern'], 'skin' if q['tier'] == 'skin' else 'world', shipped, classes) for q in shipped), f'{len(shipped)} rows')
 check('rows named with # (the liquids) are not comments', any(q['pattern'] == '#lava000' for q in shipped))
 check('every class has keys the pipeline reads', all(set(('mode', 'noun', 'prompt', 'denoise')) <= set({**classes['defaults'], **c}) for c in classes['class'].values()))
 
@@ -849,6 +849,12 @@ pixc = {'bigc': bigc, 'qc': bigc[16:, 16:].copy()}       # a cell of bigc's grid
 pixc['qc2'] = pixc['qc'].copy()
 resc = {s: fr('faithful') for s in pixc}
 planc = G.Plan(sorted(pixc), resc, pixc, {}, {})
+# 9.6: a skin's copy or set needs the same model too (Medusa's two models: one skin, other seams)
+pixm = {'k1': rnd(90), 'k2': rnd(90), 'k3': rnd(90)}
+resm = {s: types.SimpleNamespace(**dict(vars(fr('skin')), kind='skin')) for s in pixm}
+planm = G.Plan(sorted(pixm), resm, pixm, {}, {}, model={'k1': 'a', 'k2': 'a', 'k3': 'b'})
+check('groups (9.6): skins of the same pixels are copies on one model only, never across models',
+      planm.rep['k2'] == planm.rep['k1'] and planm.rep['k3'] == 'k3' and 'k3' not in planm.group.get(planm.rep['k1'], []))
 ty_res = {'s1': types.SimpleNamespace(params={'tile': 'y'}), 's2': types.SimpleNamespace(params={}),
           's0': types.SimpleNamespace(params={'tile': 0})}
 ea = rnd(81)
@@ -1328,4 +1334,262 @@ check('caustic: none for the original itself, less of it and glints at the cap n
       V.caustic_notes(dark, dark) == [] and any('spread' in n for n in V.caustic_notes(dark, flatl))
       and any('cap' in n for n in V.caustic_notes(dark, glint)), f'{V.caustic(dark)} {V.caustic(flatl)} {V.caustic(glint)}')
 check('verify: liquids and lava fail where their shapes moved', {'liquid', 'lava'} <= set(V.SHAPE_TIERS))
+# skins (9.6): a model's pieces in its atlas, its seams, mirror pieces and gutter; skins in a run
+import skins as SK  # noqa: E402
+import groups as GG  # noqa: E402
+import materials as MT2  # noqa: E402
+
+
+def mdl(V, st, tris, sw=32, sh=16):
+    """A synthetic alias model as mdlview.read_mdl gives it: one pose (repeated: the seams' keys
+    read several), Hexen II's st per vertex."""
+    V = np.array(V, float)
+    return {'sw': sw, 'sh': sh, 'st': np.array(st, np.int64), 'tris': tris, 'frames': [V] * 4, 'skins': [], 'flags': 0,
+            'numframes': 1, 'numverts': len(V), 'rapo': False}
+
+
+# a fold: two triangles that share the edge (0,10,0)-(0,0,10) on the model, laid out apart in the atlas
+fold = mdl([(0, 0, 0), (0, 10, 0), (0, 0, 10), (0, 10, 0), (0, 0, 10), (10, 10, 10)],
+           [(0, 1, 1), (0, 12, 1), (0, 1, 12), (0, 17, 1), (0, 17, 12), (0, 28, 1)],
+           [(1, (0, 1, 2), (0, 1, 2)), (1, (3, 5, 4), (3, 5, 4))])
+at = SK.Atlas(fold)
+check('skins: a fold\'s two triangles are two pieces and one seam', len(at.islands) == 2 and len(at.seams()) == 1, f'{len(at.islands)} {at.seams()}')
+ids4 = at.ids(4)
+img = np.zeros((64, 128, 3), np.uint8)
+img[ids4 == at.island_of[0]] = 60
+img[ids4 == at.island_of[1]] = 180
+out, s0, s1 = SK.blend_seams(img, at, 4)
+check('skins: a seam\'s two sides pulled together', s0 > 0.1 and s1 < 0.1 * s0, f'{s0:.4f} -> {s1:.4f}')
+orig1 = np.zeros((16, 32, 3), np.uint8)
+orig1[at.ids(1) == at.island_of[0]] = 20
+orig1[at.ids(1) == at.island_of[1]] = 230      # Raven painted a boundary there: left as drawn
+out2, _, _ = SK.blend_seams(img, at, 4, orig=SK.gutter(orig1, at.mask(1)))
+check('skins: a seam where the original\'s two sides differ is no seam to blend', np.array_equal(out2, img))
+mat1 = np.where(at.ids(1) == at.island_of[0], 1, 2)
+out3, _, _ = SK.blend_seams(img, at, 4, mat=mat1)
+check('skins: nor where its two sides are different materials', np.array_equal(out3, img))
+n = np.zeros((64, 128, 3), np.uint8)
+n[...] = (128, 128, 255)
+flat_n, f0, f1 = SK.blend_seams(n, at, 4, normal=True)
+tilt = n.copy()
+tilt[ids4 == at.island_of[0]] = (200, 128, 230)
+_, t0, t1 = SK.blend_seams(tilt, at, 4, normal=True)
+check('skins: a flat normal map has no seam, a tilt on one side is pulled together', f0 < 0.5 and np.array_equal(flat_n, n) and t0 > 10 and t1 < t0 / 3,
+      f'{f0:.2f} {t0:.2f} -> {t1:.2f}')
+g = SK.gutter(img, at.mask(4))
+bg = ~at.mask(4)
+check('skins: the gutter: every texel outside the pieces a piece texel\'s, the pieces as they were',
+      np.array_equal(g[~bg], img[~bg]) and set(np.unique(g[bg])) <= {60, 180}, str(np.unique(g[bg])))
+# a mirror pair: the same triangle at +y and -y, laid out as mirror images about x = 16
+pair = mdl([(0, 5, 0), (0, 10, 0), (0, 5, 10), (0, -5, 0), (0, -10, 0), (0, -5, 10)],
+           [(0, 4, 2), (0, 10, 2), (0, 4, 12), (0, 27, 2), (0, 21, 2), (0, 27, 12)],
+           [(1, (0, 1, 2), (0, 1, 2)), (1, (3, 5, 4), (3, 5, 4))])
+ap = SK.Atlas(pair)
+src = np.zeros((16, 32, 3), np.uint8)
+src[ap.ids(1) == ap.island_of[0]] = 90
+src[ap.ids(1) == ap.island_of[1]] = 10
+mir, nm = ap.mirror(src, '+y')
+left = ap.island_of[0] if ap.V[ap.vi[ap.islands[ap.island_of[0]][0]], 1].mean() > 0 else ap.island_of[1]
+right = 1 - left
+check('skins: mirror pieces found; mirror=+y gives the -y piece the +y one\'s paint',
+      len(ap.mirrors()) == 1 and ap.mirrors()[0][0] == 'pair' and nm > 0
+      and (mir[ap.ids(1) == right] == src[ap.ids(1) == left].max()).mean() > 0.9 and np.array_equal(mir[ap.ids(1) == left], src[ap.ids(1) == left]),
+      str(ap.mirrors()))
+# the mirror line on a whole texel though the corners' mean isn't (the archer's 279.3): a mirrored
+# texel is a texel's copy, its colour still the palette's
+# a fan of six triangles about a centre one texel off the line
+sst = [(14, 7), (4, 2), (15, 2), (26, 2), (26, 12), (15, 12), (4, 12)]
+sym = mdl([(0, 15 - sx, 12 - sy) for sx, sy in sst], [(0, sx, sy) for sx, sy in sst],
+          [(1, (0, i_, i_ % 6 + 1), (0, i_, i_ % 6 + 1)) for i_ in range(1, 7)])
+asym = SK.Atlas(sym)
+pat = pal[np.random.default_rng(3).integers(16, 200, (16, 32))].astype(np.uint8)
+mm = SK.original(asym, pat, None, '+y')
+one_c = [float(c) for _, _, _, c in asym.mirrors()]
+check('skins: mirrored texels stay in the palette, the background as it was', len(one_c) == 1 and one_c[0] == int(one_c[0]) and (mm != pat).any()
+      and (L.texel_index(mm, pal) >= 0).all() and np.array_equal(mm[~asym.mask(1)], pat[~asym.mask(1)]), str(one_c))
+# the glowing texels: both sides of a mirror pair alike, also where only the side that goes glows
+for lit_side, name in ((left, 'kept'), (right, 'other')):
+    ids1 = ap.ids(1)
+    sp = np.zeros((16, 32), bool)
+    yy, xx = np.nonzero(ids1 == lit_side)
+    mid = len(yy) // 2
+    sp[yy[mid], xx[mid]] = True
+    gsrc = src.copy()
+    gsrc[sp] = (0, 255, 0)
+    gcol, gwt = SK.glow_layer(ap, gsrc, sp, 4, '+y')
+    ga, gb = gwt[ap.ids(4) == left].sum(), gwt[ap.ids(4) == right].sum()
+    check(f'skins: a glowing texel on the {name} side glows on both sides alike', min(ga, gb) > 4 and abs(ga - gb) < 0.15 * max(ga, gb), f'{ga:.1f} {gb:.1f}')
+# the albedo's tone: the drawing brought to Raven's averages; glowing texels don't tint what is around them
+ones = np.ones((128, 128), bool)
+red = np.zeros((32, 32, 3), np.uint8)
+red[...] = (90, 0, 0)
+grey = np.full((128, 128, 3), 80, np.uint8)
+lim, ful = SK.drawn_albedo(red, grey, 4, ones), SK.drawn_albedo(red, grey, 4, ones, full=True)
+check('skins: drawn_albedo keeps to TONE_GAIN, tone=full gives Raven\'s red', lim[64, 64, 1] > 40 and ful[64, 64, 1] < 5 and abs(int(ful[64, 64, 0]) - 90) <= 3,
+      f'{lim[64, 64]} {ful[64, 64]}')
+rune, rsp = np.full((32, 32, 3), 40, np.uint8), np.zeros((32, 32), bool)
+rsp[12:20, 14:18] = True
+rune[rsp] = (0, 230, 0)
+rdraw = np.full((128, 128, 3), 40, np.uint8)
+rdraw[48:80, 56:72] = (90, 200, 110)
+rw = np.asarray(Image.fromarray(rsp.astype(np.uint8) * 255).resize((128, 128), Image.BILINEAR)) / 255.0
+stone = SK.drawn_albedo(rune, rdraw, 4, ones, full=True, glow=rw)
+tinted = SK.drawn_albedo(rune, rdraw, 4, ones, full=True)
+rout = SK.drawn_glow(stone, rdraw, np.asarray(Image.fromarray(rune).resize((128, 128), Image.LANCZOS)), rw, 4)
+tint = lambda im: int(im[64, 40, 1]) - int(im[64, 40, 0])      # noqa: E731
+check('skins: a rune in Raven\'s own colour, the stone around it untinted', tint(stone) <= 3 < tint(tinted) and rout[64, 64, 1] > 200 and rout[64, 64, 0] < 20,
+      f'{stone[64, 40]} {tinted[64, 40]} {rout[64, 64]}')
+one = np.zeros((4, 4), bool)
+one[0, 0] = True
+gp = np.tile(pal[245], (4, 4, 1)).astype(np.uint8)
+check('skin_special: a skin mostly of the glowing row has none', R.skin_special(gp, np.ones((4, 4), bool), np.ones((4, 4), bool), pal)[0] is None
+      and R.skin_special(np.where(one[..., None], gp, 0).astype(np.uint8), np.ones((4, 4), bool), np.ones((4, 4), bool), pal)[0].sum() == 1)
+# the manifest's skin keys
+srow = lambda o: [{'pattern': 'models/x.mdl_0', 'purpose': 'creature', 'tier': 'skin', 'class': 'skin', 'family': '', 'regions': '*=hide',  # noqa: E731
+                   'description': 'a beast', 'overrides': o, 'source': 'claude'}]
+rs = M.resolve('models/x.mdl_0', 'skin', srow('mirror=-y;pieces=1,2:cloth|3:bone;glow=0.2;detail=hard;tone=full'), classes)
+bad = []
+for o, kind in (('mirror=x', 'skin'), ('mirror=-y', 'world'), ('pieces=1:cloth', 'world'), ('pieces=a:cloth', 'skin'), ('glow=-1', 'skin'),
+                ('detail=soft', 'skin'), ('tone=full', 'world')):
+    try:
+        M.resolve('models/x.mdl_0', kind, srow(o), classes)
+        bad.append(o)
+    except ValueError:
+        pass
+check('manifest: a skin\'s mirror=+y/-y, pieces=, glow=, detail= and tone=, the wrong ones refused',
+      rs.params['mirror'] == '-y' and rs.params['pieces'] == (((1, 2), 'cloth'), ((3,), 'bone')) and rs.params['glow'] == 0.2
+      and rs.params['detail'] == 'hard' and rs.params['tone'] == 'full' and not bad, str(bad))
+mt = MT2.table(classes)
+ix, nmz, vz = MT2.piece_materials(np.zeros((16, 32), np.int32), ['(class)'], [MT2.class_values(rs.params)], at.ids(1), ((tuple([at.island_of[1]]), 'cloth'),), mt)
+check('materials: a piece\'s material over its ramps\'', 'cloth' in nmz and (ix[at.ids(1) == at.island_of[1]] == nmz.index('cloth')).all()
+      and (ix[at.ids(1) == at.island_of[0]] == 0).all())
+try:
+    MT2.piece_materials(np.zeros((16, 32), np.int32), ['(class)'], [MT2.class_values(rs.params)], at.ids(1), (((9,), 'cloth'),), mt, 'x')
+    nine = False
+except ValueError:
+    nine = True
+check('materials: a piece the atlas doesn\'t have refused', nine)
+# groups: a skin's texels outside its pieces are no shared texels
+a4 = np.dstack([np.full((8, 8, 3), 40, np.uint8), np.zeros((8, 8), np.uint8)])
+b4 = a4.copy()
+a4[:2, :2, 3] = b4[:2, :2, 3] = 255
+check('groups: holes are equal texels unless holes=False (a skin\'s gutter, 9.6)',
+      GG.equal(a4, b4, False, margin=0).all() and GG.equal(a4, b4, False, margin=0, holes=False).sum() == 4)
+
+# a skin through a run: a fake model, the archer's green eye in the palette's glowing row
+with tempfile.TemporaryDirectory() as tmp:
+    ex, out = os.path.join(tmp, 'ex'), os.path.join(tmp, 'pack')
+    os.makedirs(os.path.join(ex, 'textures', 'models'))
+    sk = pal9[np.clip(np.round(R._smooth(np.random.default_rng(5).random((16, 32)), 2) * 20 + 4), 4, 31).astype(int)]
+    sk[~at.mask(1)] = pal9[0]
+    sk[5, 4] = pal9[244]            # a glowing texel (SPECIAL) in the left piece
+    Image.fromarray(sk).save(os.path.join(ex, 'textures', 'models', 'fold.mdl_0.png'))
+    with open(os.path.join(ex, 'textures.csv'), 'w', encoding='utf-8') as f:
+        f.write('file,name,crc,width,height,kind,alpha,variants,used in,from\n'
+                'textures/models/fold.mdl_0.png,models/fold.mdl_0,0000,32,16,skin,none,1,models/fold.mdl,data1/pak0.pak\n')
+
+    class FakeModels:
+        def atlas(self, e):
+            return SK.Atlas(fold)
+    rows_s = [{'pattern': 'models/fold.mdl_0', 'purpose': 'creature', 'tier': 'skin', 'class': 'skin', 'family': '', 'regions': '*=hide',
+               'description': 'a beast', 'overrides': 'pieces=1:cloth', 'source': 'claude'}]
+    ents_s = P.load_export(ex)
+    fc_s = FakeComfy9()
+    rd_s = RD.Redraw(ex, out, classes, fc_s, ents_s, rows_s, {}, {}, pal9, restart_every=0, log=lambda m: None, models=FakeModels())
+    rd_s.maps = FakeMaps9()
+    made_s, _, wrote_s = rd_s.run(['models/fold.mdl_0'])
+    base_s = os.path.join(out, 'textures', 'models', 'fold.mdl_0')
+    st_s = rd_s.state['models/fold.mdl_0']
+    check('redraw run: a skin drawn with the skin prompt, padded 8 texels, its maps and its glow written',
+          made_s == 1 and wrote_s == 1 and all(os.path.exists(base_s + f) for f in ('.png', '_n.png', '_orm.png', '_e.png', '.mat'))
+          and 'atlas of a 3D game model' in fc_s.prompts[0] and fc_s.inputs and Image.open(_io.BytesIO(fc_s.inputs[0])).size == (48, 32)
+          and 'emissive 0.1' in open(base_s + '.mat').read(), f'{made_s} {wrote_s} {st_s.get("files")}')
+    with contextlib.redirect_stdout(_io.StringIO()):
+        _, orig_s, plan_s = RD.export_plan(ex, ents_s, rows_s, classes, {}, {}, FakeModels())
+        errs_s, notes_s = V.check_redraw(ex, out, ents_s['models/fold.mdl_0'], rd_s.res['models/fold.mdl_0'], pal9, mt, atlas=plan_s.atlas['models/fold.mdl_0'])
+    check('verify: the skin passes (its seams, gutter, materials, glow)', not errs_s, f'{errs_s} {notes_s}')
+    # each check of verify's shown to fail: a file damaged, its error expected, the file put back
+    inm = at.mask(4)
+    seam_px = SK.Atlas(fold).ids(4)
+
+    def damaged(suf, change, stem='models/fold.mdl_0', ents=ents_s, rd_=rd_s, plan=plan_s):
+        p_ = os.path.join(out, 'textures', stem) + suf
+        was = open(p_, 'rb').read()
+        if change is None:
+            os.remove(p_)
+        elif suf == '.mat':
+            open(p_, 'w').write(change(was.decode()))
+        else:
+            Image.fromarray(change(np.asarray(Image.open(p_)).copy())).save(p_)
+        with contextlib.redirect_stdout(_io.StringIO()):
+            e_, _ = V.check_redraw(ex, out, ents[stem], rd_.res[stem], pal9, mt, atlas=plan.atlas[stem])
+        open(p_, 'wb').write(was)
+        return e_
+
+    def out_px(im):
+        yy_, xx_ = np.nonzero(~inm)
+        im[yy_[0], xx_[0]] = 255 - im[yy_[0], xx_[0]]
+        return im
+    cases = [('.png', out_px, 'gutter'), ('_n.png', out_px, 'gutter'), ('_orm.png', out_px, 'gutter'), ('_e.png', None, 'glowing texels without'),
+             ('.mat', lambda m_: m_.replace('emissive', 'emission'), 'glowing texels without')]
+    silent = [(suf, want) for suf, ch, want in cases if not any(want in e_ for e_ in damaged(suf, ch))]
+    check('verify: a skin\'s damaged gutter, glow and .mat fail', not silent, str(silent))
+    _, _, (made_s2) = (None, None, rd_s.run(['models/fold.mdl_0']))
+    check('redraw run: a skin\'s second run makes nothing', made_s2[0] == 0 and made_s2[2] == 0, str(made_s2))
+    rows_s0 = [dict(rows_s[0], overrides='glow=0')]
+    rd_s0 = RD.Redraw(ex, out, classes, FakeComfy9(), ents_s, rows_s0, {}, {}, pal9, restart_every=0, log=lambda m: None, models=FakeModels())
+    rd_s0.maps = FakeMaps9()
+    rd_s0.run(['models/fold.mdl_0'])
+    check('redraw run: glow=0 writes no _e, no emission', not os.path.exists(base_s + '_e.png') and 'emissive' not in (open(base_s + '.mat').read() if os.path.exists(base_s + '.mat') else ''))
+
+    # a skin with holes in a piece (the imp's wings) and one with `mirror=`, each run and verified
+    for name, model, over, holes in (('holed', fold, '', True), ('both', sym, 'mirror=+y', False)):
+        st_, at_ = f'models/{name}.mdl_0', SK.Atlas(model)
+        im = np.dstack([np.full((16, 32, 3), pal9[24], np.uint8), np.full((16, 32), 255, np.uint8)])
+        im[..., :3][~at_.mask(1)] = pal9[0]
+        if holes:
+            im[6:9, 3:6] = 0
+        else:
+            im[..., :3][at_.mask(1)] = pal9[np.random.default_rng(4).integers(16, 31, int(at_.mask(1).sum()))]
+        Image.fromarray(im if holes else im[..., :3]).save(os.path.join(ex, 'textures', 'models', name + '.mdl_0.png'))
+        with open(os.path.join(ex, 'textures.csv'), 'w', encoding='utf-8') as f:
+            f.write('file,name,crc,width,height,kind,alpha,variants,used in,from\n'
+                    f'textures/{st_}.png,{st_},0000,32,16,skin,{"cutout" if holes else "none"},1,models/{name}.mdl,data1/pak0.pak\n')
+
+        class OneModel:
+            def atlas(self, e, model=model):
+                return SK.Atlas(model)
+        rows_h = [dict(rows_s[0], pattern=st_, overrides=over)]
+        ents_h = P.load_export(ex)
+        rd_h = RD.Redraw(ex, out, classes, FakeComfy9(), ents_h, rows_h, {}, {}, pal9, restart_every=0, log=lambda m: None, models=OneModel())
+        rd_h.maps = FakeMaps9()
+        rd_h.run([st_])
+        with contextlib.redirect_stdout(_io.StringIO()):
+            _, _, plan_h = RD.export_plan(ex, ents_h, rows_h, classes, {}, {}, OneModel())
+            errs_h, _ = V.check_redraw(ex, out, ents_h[st_], rd_h.res[st_], pal9, mt, atlas=plan_h.atlas[st_])
+        res_h = np.asarray(Image.open(os.path.join(out, 'textures', st_ + '.png')))[..., :3].astype(float)
+        if holes:
+            near = np.zeros((16, 32), bool)
+            seam_px = at_.ids(4)
+
+            def half(im_, v):       # one piece another colour (one material on both sides here), the gutter with it
+                im_[seam_px == at_.island_of[1], :3] = v
+                im_[..., :3] = SK.gutter(im_[..., :3], at_.mask(4))
+                return im_
+            tilted = damaged('_n.png', lambda im_: half(im_, (220, 128, 200)), st_, ents_h, rd_h, plan_h)
+            stepped = damaged('.png', lambda im_: half(im_, (200, 60, 60)), st_, ents_h, rd_h, plan_h)
+            check('verify: a seam\'s step and its normal map\'s two sides apart fail', any('normal map' in e_ for e_ in tilted)
+                  and any('seams: a step' in e_ for e_ in stepped), f'{tilted} {stepped}')
+            near[4:11, 1:8] = True
+            near &= at_.mask(1) & (im[..., 3] > 0)
+            far = at_.mask(1) & ~near & (im[..., 3] > 0)
+            k4 = lambda m_: np.kron(m_, np.ones((4, 4))) > 0      # noqa: E731
+            a_, b_ = res_h[k4(near)].mean(), res_h[k4(far)].mean()
+            check('redraw run: a skin with holes passes verify, no darker around them', not errs_h and abs(a_ / b_ - 1) < 0.08, f'{errs_h} {a_:.1f} {b_:.1f}')
+        else:
+            mir_h, _ = at_.mirror(res_h.astype(np.uint8), '+y', 4)
+            d_ = np.abs(mir_h.astype(float) - res_h)[at_.mask(4)].mean()
+            check('redraw run: a skin with mirror= passes verify, its two sides alike, no texel off its material',
+                  not errs_h and d_ < 2 and '(class)' not in rd_h.state[st_]['materials'], f'{errs_h} {d_:.2f} {rd_h.state[st_]["materials"]}')
+
 sys.exit(1 if fails else 0)

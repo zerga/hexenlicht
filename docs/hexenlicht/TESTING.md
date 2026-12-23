@@ -689,6 +689,42 @@ What checks them:
 4. **Shipped:** the DDS pack (`pack_dds.ps1`) in a data copy: `vk_materials problems` lists
    nothing, a liquid's caustic shows (its full mip chain), a Debug run's validation 0/0.
 
+## Skins v2 (9.6)
+
+The skins through the redraw (`tools/hexenlicht/texpack`: `skins.py`, `redraw.py`,
+`skinview.py`; its README, "Skins"; DECISIONS M90–M97). `$py`, the export and the data copy as
+9.4's; the originals and what is made from them stay outside the repository.
+
+1. **The pure functions:** `selftest.py` adds the pieces, seams, mirror pieces and gutter of a
+   small model (a mirrored texel stays a palette colour, a glow on one side comes out alike on
+   both), the skin's albedo (`tone=full`, a rune in Raven's colour), the manifest's skin keys and
+   what they refuse, and a skin through the driver with a stand-in for the model: its maps and
+   glow, light and brightness unaffected by its holes, `verify` passing it and failing a damaged
+   gutter, glow or `.mat`. No GPU, no models.
+2. **The labels:** `texpack.py cards --pieces` (the README's "Skins") for a skin whose materials
+   look wrong: the material each texel gets, by piece.
+3. **The run:** `texpack.py run --kind skin --data <data copy> --out <pack>`; after a change to the
+   stages `--reuse` (every skin again from its kept drawing, about 35 minutes with the GPU to
+   itself; without `--reuse` only what changed). Without `--attach` it starts ComfyUI itself.
+4. **The check:** `texpack.py verify --kind skin --data <data copy> --pack <pack>`.
+   On 2026-12-23, 541 of 544 (421 redrawn, 123 upscaled `fx`) passed. The 3 failures, none
+   fixed by six more seeds: `mummy_1` (a step across its seams of 1.01, at most 1),
+   `puzzle/redgem_0` (1.29) and `splnter2_0` (its normal map's two sides 12.2° apart, at most 10).
+   Another seed for a failure: a small pack per `--seed <base>` with `--stems`, verified and
+   looked at, then the seed it used as the row's `seed=` (`reseed` takes the world's textures
+   only).
+5. **Looking:** `texpack.py turntable` beside the originals, or the DDS pack (`pack_dds.ps1`, in
+   PowerShell 7) in a data copy, `r_materials 0`/`1` to compare. `verify` doesn't see everything:
+   it passed the archer's unequal eyes, the leathery mana (both found by the owner in the game)
+   and the imp, whose red eyes the model left out of its drawing.
+6. **In the game:** `proof_run.ps1 -Creatures -Pack <pack> -Data <data copy>` (demo1 creates the
+   imp and the archer).
+   2026-12-23, Debug, 1280x720, the DDS pack (1,823 files, 1.0 GB): `vk_materials problems`
+   lists nothing, `Vulkan validation: 0 errors, 0 warnings`. The archer shows from behind in
+   the imp's view and his own view is blocked by a tombstone, so his eyes were compared on the
+   textures (45 and 54 glowing texels on either side of his hood, 54 and 54 on his mask).
+- **Not covered:** each skin in the game; the meshes' own asymmetry; the occlusion (9.7).
+
 ## Effects (6.1)
 
 E6's checklist ([EFFECTS.md](EFFECTS.md), DECISIONS X1) names each effect's

@@ -47,7 +47,7 @@ from imaging import _blur, _enc, _lin
 
 SHARED = 0.2
 MARGIN = 1          # texels beside a difference a later member keeps its own drawing in (`equal`)
-SET_TIERS = ('reimagine', 'layout', 'faithful', 'painting')
+SET_TIERS = ('reimagine', 'layout', 'faithful', 'painting', 'skin')     # a skin's: a model's other skins (9.6)
 REF_TIERS = ('layout',)
 LABEL = ('tier', 'cls', 'description', 'regions')
 JOIN_CLOSE = 2      # a ramp join's texels closed by this many (the gaps between grass blades)
@@ -93,6 +93,11 @@ def mirror_xy(img):
     return np.concatenate([img, img[::-1]], axis=0)
 
 
+def _skin(r):
+    """A resolved row of a skin (9.6: an atlas, no tile; never a set with a world texture)."""
+    return getattr(r, 'kind', None) == 'skin'
+
+
 def _area(census, s):
     try:
         return int((census.get(s) or {}).get('area') or 0)
@@ -133,13 +138,15 @@ class Plan:
     res: their resolved rows; pix: their original pixels (uint8, RGB or RGBA); census: census.csv's
     rows; leads: family -> its lead."""
 
-    def __init__(self, stems, res, pix, census, leads, shared=SHARED):
+    def __init__(self, stems, res, pix, census, leads, shared=SHARED, model=None):
         self.res = res
-        # copies: the same pixels and the same label
+        # copies: the same pixels and the same label; a skin's also the same model (model: stem ->
+        # skins.Atlas.geometry: Medusa's two models share a skin's pixels and layout, not their seams)
+        model = model or {}
         by = collections.defaultdict(list)
         for s in stems:
             p = pix[s]
-            by[(p.shape, p.tobytes())].append(s)
+            by[(p.shape, p.tobytes(), model.get(s))].append(s)
         # the same pixels whatever their labels (9.5: a seed written on one is written on all)
         self.same = {s: sorted(g) for g in by.values() for s in g}
         self.rep = {}
@@ -159,7 +166,7 @@ class Plan:
         for s, (name, _, _) in sorted(self.whole.items()):
             self.pieces[name].append(s)
         # (a crop's source may be a piece: the sundial's quarters are its halves' halves)
-        self.crop = {s: c for s, c in find_crops(reps, pix).items() if s not in self.whole}
+        self.crop = {s: c for s, c in find_crops([s for s in reps if not _skin(res[s])], pix).items() if s not in self.whole}
         parts = set(self.whole) | set(self.crop)
         # sets: shared texels (same size), and animations' frames
         parent = {s: s for s in reps}
@@ -176,8 +183,8 @@ class Plan:
                 parent[max(ra, rb)] = min(ra, rb)
         cand = [s for s in reps if res[s].tier in SET_TIERS and s not in parts]
         by_size = collections.defaultdict(list)
-        for s in cand:
-            by_size[pix[s].shape].append(s)
+        for s in cand:      # a skin and a world texture of one size are never a set, nor two models' skins (9.6)
+            by_size[(_skin(res[s]), model.get(s)) + pix[s].shape].append(s)
         for group in by_size.values():
             if len(group) < 2:
                 continue
@@ -240,9 +247,10 @@ class Plan:
 
     def repeats(self, s):
         """Whether a texture tiles: not a crop nor a piece of a whole (their edges are the larger
-        picture's; a copy of one is drawn as it is), nor a row's `tile=0`."""
+        picture's; a copy of one is drawn as it is), nor a row's `tile=0`, nor a skin."""
         r = self.rep.get(s, s)
-        return r not in self.crop and r not in self.whole and self.res[s].params.get('tile', 1) != 0
+        return (r not in self.crop and r not in self.whole and self.res[s].params.get('tile', 1) != 0
+                and not _skin(self.res[s]))
 
     def closure(self, stems):
         """What a selection needs: the representatives of its copies, their sets whole, their
@@ -330,16 +338,20 @@ def tiles(res, g):
     """The wrap a set's steps use: True where its members all repeat, False with a `tile=0`
     member, 'y' with a `tile=y` strip (wrapped top to bottom only; the code review's: wrapped
     across, a strip's dark left edge was held against its pale right one)."""
-    t = [res[s].params.get('tile', 1) for s in g]
+    t = [0 if _skin(res[s]) else res[s].params.get('tile', 1) for s in g]     # a skin is an atlas (9.6)
     return False if 0 in t else 'y' if 'y' in t else True
 
 
-def equal(a, b, wrap=True, margin=None):
+def equal(a, b, wrap=True, margin=None, holes=True):
     """The texels where originals a and b have the same color, less those within `margin` texels
     (a square) of one where they differ: the drawing beside a part one has and the other lacks
     carries that part's bevel and shadow (9.5: marble took marbleseam's highlights along its
-    seams). Two members equal throughout a texel's margin take the same first member there."""
+    seams). Two members equal throughout a texel's margin take the same first member there.
+    holes=False: a hole in either is no equal texel (a skin's texels outside its pieces, 9.6:
+    each keeps its own gutter)."""
     eq = (a == b).all(axis=-1)
+    if not holes and a.shape[-1] == 4:
+        eq &= (a[..., 3] > 0) & (b[..., 3] > 0)
     m = MARGIN if margin is None else margin
     if m <= 0 or eq.all():
         return eq
@@ -355,7 +367,7 @@ def equal(a, b, wrap=True, margin=None):
     return eq & ~near
 
 
-def sources(stems, origs, j, wrap=True, joins=None):
+def sources(stems, origs, j, wrap=True, joins=None, holes=True):
     """For member j of a set, per texel the index of the first member (in the set's order) whose
     original has the same color there and around it (`equal`): j itself where no earlier one does.
     joins: member -> (the texture it joins, its texels or None: where their originals are
@@ -369,7 +381,7 @@ def sources(stems, origs, j, wrap=True, joins=None):
     for i in range(j - 1, -1, -1):          # backwards: an earlier member overwrites a later one
         t = stems[i]
         if origs[t].shape == origs[s].shape:
-            src[equal(origs[s], origs[t], wrap)] = i
+            src[equal(origs[s], origs[t], wrap, holes=holes)] = i
     if not joins:
         return src
     if s in joins:
@@ -379,7 +391,7 @@ def sources(stems, origs, j, wrap=True, joins=None):
     # where it takes an earlier member's drawing and that member took a joined texture's there
     for i in sorted(set(np.unique(src).tolist()) - {j}):
         if i < n and any(u in joins for u in stems[:i + 1]):
-            si = sources(stems, origs, i, wrap, joins)
+            si = sources(stems, origs, i, wrap, joins, holes)
             take = (src == i) & (si >= n)
             src[take] = si[take]
     return src
@@ -390,7 +402,7 @@ def _joined(joins):
     return sorted({t for t, _ in joins.values()})
 
 
-def unify(stems, origs, images, k, wrap=True, normal_at=None, scale=None, joins=None):
+def unify(stems, origs, images, k, wrap=True, normal_at=None, scale=None, joins=None, holes=True):
     """stems: a set in its order; origs: stem -> its original (1x); images: stem -> a list of its
     maps at k times the size (uint8, h x w x c), as each member was drawn. Each member's texel
     takes the drawing of the first member whose original has the same color there (its own where
@@ -408,7 +420,7 @@ def unify(stems, origs, images, k, wrap=True, normal_at=None, scale=None, joins=
     out, factors = {}, {}
     names = list(stems) + (_joined(joins) if joins else [])
     for j, s in enumerate(stems):
-        src = sources(stems, origs, j, wrap, joins)
+        src = sources(stems, origs, j, wrap, joins, holes)
         ws = {i: feather(src == i, k, wrap) for i in np.unique(src)}
 
         def compose():
@@ -439,7 +451,7 @@ def unify(stems, origs, images, k, wrap=True, normal_at=None, scale=None, joins=
     return out, factors
 
 
-def shared_interior(a, b, k, wrap=True):
+def shared_interior(a, b, k, wrap=True, holes=True):
     """The texels at k times the size that unify makes exactly equal for originals a and b: their
     equal texels (`equal`, the margin left out), less the feather at the edge."""
-    return feather(equal(a, b, wrap), k, wrap) >= 1.0
+    return feather(equal(a, b, wrap, holes=holes), k, wrap) >= 1.0

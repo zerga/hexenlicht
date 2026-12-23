@@ -40,6 +40,11 @@ REDRAWN = ('a seam', 'the shapes moved')    # what another seed may fix (texpack
 CAUSTIC_STRETCH, CAUSTIC_MAX = 3.0, 8.0
 CORE = 3                    # a texel is its material's for the checks this far (px) inside its texels (the run's guided
                             # filter softens an edge by half a texel)
+# a skin's (9.6, DECISIONS M90-): its seams' step against the step between neighbours inside its pieces
+# (the spike: 1-5 as drawn, 0.15-0.6 blended), the angle between the two sides' normal-map tilts there
+# (12-50 degrees drawn, 2-7 blended)
+SKIN_SEAM = 1.0
+SKIN_NORMAL_SEAM = 10.0
 
 
 def _load(path):
@@ -148,12 +153,13 @@ def check(ex, pack, entry, res):
     return errs, notes
 
 
-def check_redraw(ex, pack, entry, res, palette, tab, own=None, repeats=None, picture=None):
+def check_redraw(ex, pack, entry, res, palette, tab, own=None, repeats=None, picture=None, atlas=None):
     """The redraw's (redraw.py, 9.4). own: the texels (1x) the texture drew itself, where a set's
     member took no other member's drawing (groups.sources): its materials are checked there only,
     as the texels it shares came with their source's maps (groups_check holds them to them).
     picture: a whole's piece's region of the picture's original, what it was drawn as (where
-    pieces overlap another piece's, M86)."""
+    pieces overlap another piece's, M86). atlas: a skin's model (skins.Atlas, 9.6): the checks
+    inside its pieces, against its original as the run corrected it (`mirror=`), and skin_checks."""
     import redraw
     errs, notes = [], []
     p, tier = res.params, res.tier
@@ -167,15 +173,31 @@ def check_redraw(ex, pack, entry, res, palette, tab, own=None, repeats=None, pic
     if (h4, w4) != (4 * orig_rgb.shape[0], 4 * orig_rgb.shape[1]):
         return errs, notes          # _common reported the size; the maps can't be compared texel by texel
     maps = p['maps'] and tier not in redraw.AS_DRAWN
+    wrap = atlas is None
+    inside = None
+    if atlas is not None:
+        import skins
+        raven = orig_rgb
+        if p.get('mirror'):
+            orig_rgb = skins.original(atlas, orig_rgb, orig_a, p['mirror'])
+        inside = atlas.mask(1) & ((orig_a > 0) if orig_a is not None else True)
+        orig_a = np.where(inside, 255, 0).astype(np.uint8)      # the run's statistics: the pieces only
     idx, names, values = materials.texel_materials(orig_rgb, orig_a, palette, res.regions, p, tab)
+    if atlas is not None:
+        idx, names, values = materials.piece_materials(idx, names, values, atlas.ids(1), p.get('pieces'), tab, entry.stem, len(atlas.islands))
     # the run's weights followed its drawing's edges (the guided filter on the model's image):
     # the albedo's are the nearest the pack has
-    W = materials.weights(idx, len(values), 4, True, guide=(rgb.astype(np.float64) @ pipeline.LUM) / 255.0)
+    W = materials.weights(idx, len(values), 4, wrap, guide=(rgb.astype(np.float64) @ pipeline.LUM) / 255.0)
     mine = np.ones((h4, w4)) if own is None else np.kron(own.astype(np.float64), np.ones((4, 4)))
-    core = [_blur(((W[i] >= 0.999) & (mine > 0)).astype(np.float64), CORE, True) >= 0.999 for i in range(len(values))]
     op = (alpha > 0) if alpha is not None else np.ones((h4, w4), bool)
+    if inside is not None:
+        in4 = atlas.mask(4)
+        op = op & in4
+        mine = mine * in4
+        own = (own if own is not None else np.ones(inside.shape, bool))[inside]     # what "all its own" means below
+    core = [_blur(((W[i] >= 0.999) & (mine > 0)).astype(np.float64), CORE, wrap) >= 0.999 for i in range(len(values))]
     # the brightness per material: a note, as 5.8's (the contrast curve clips the brightest texels)
-    target, whole = materials.targets(orig_rgb, orig_a, idx, values)
+    target, whole = materials.targets(orig_rgb, orig_a, idx, values if atlas is None else materials.skin_values(values))
     y = (rgb.astype(np.float64) / 255.0) ** pipeline.GAMMA @ pipeline.LUM
     ratio = float(y[op].mean()) / max(whole, 1e-9)
     if abs(ratio - 1) > 0.05:
@@ -197,7 +219,7 @@ def check_redraw(ex, pack, entry, res, palette, tab, own=None, repeats=None, pic
         if os.path.exists(base + '_orm.png'):
             o = _load(base + '_orm.png').astype(np.float64) / 255.0
             surf = materials.surface(rgb, W, op) if tier in materials.CAVITY_TIERS else np.ones((h4, w4))
-            gap = (surf <= 0.0) & op & (_blur(mine, CORE, True) >= 0.999)
+            gap = (surf <= 0.0) & op & (_blur(mine, CORE, wrap) >= 0.999)
             # a set's member: its cavities were found against its whole drawing's medians, which its
             # shared texels no longer show; checked where it drew nearly all itself. A whole's piece:
             # against the picture's (9.5: Tulku's door, 0 % of the picture's wood out of its
@@ -224,7 +246,7 @@ def check_redraw(ex, pack, entry, res, palette, tab, own=None, repeats=None, pic
                     errs.append(f"{names[i]}: metallic not {v['metallic']:g} in {off * 100:.0f} % of its texels")
         if normal is not None:
             _, light, _ = redraw.shading_fit(rgb, ((normal + 1) * 127.5).astype(np.uint8), max(4, min(h4, w4) // 12),
-                                             op if alpha is not None else None, True)
+                                             op if alpha is not None or inside is not None else None, wrap)
             if light > LIGHT_LEFT:
                 notes.append(f'light from a side left in: {light:.2f}')
     elif any(os.path.exists(base + s) for s in ('_n.png', '_orm.png')):
@@ -233,10 +255,12 @@ def check_redraw(ex, pack, entry, res, palette, tab, own=None, repeats=None, pic
     axes = 'y' if p.get('tile') == 'y' else 'xy'        # a strip that repeats only top to bottom: that seam (M89)
     seam0, seam = redraw.seam_score(orig_rgb, axes), redraw.seam_score(rgb, axes)
     # a picture that doesn't repeat (`tile=0`, a crop, a whole's piece: groups.Plan.repeats) has no seam (9.5)
-    if (p.get('tile', 1) != 0 if repeats is None else repeats) and seam0 <= 2.0 and seam > max(2.0, 2 * seam0):
+    if (p.get('tile', 1) != 0 if repeats is None else repeats) and atlas is None and seam0 <= 2.0 and seam > max(2.0, 2 * seam0):
         errs.append(f'a seam: {seam:.2f} against the original\'s {seam0:.2f}')
-    bled = pipeline.bleed(orig_rgb, orig_a, pipeline.margin_for(*orig_rgb.shape[1::-1]))
-    drift, layout = redraw.color_drift(bled, rgb), redraw.layout_kept(bled, rgb, materials.ratio_map(orig_rgb, idx, values))
+    bled = (pipeline.bleed(orig_rgb, orig_a, pipeline.margin_for(*orig_rgb.shape[1::-1])) if atlas is None
+            else skins.gutter(orig_rgb, inside))
+    drift = redraw.color_drift(bled, rgb)
+    layout = redraw.layout_kept(bled, rgb, materials.ratio_map(orig_rgb, idx, values), inside)
     if drift > DRIFT:
         notes.append(f'color drift {drift:.4f}')
     if flat(orig_rgb, orig_a):
@@ -247,7 +271,49 @@ def check_redraw(ex, pack, entry, res, palette, tab, own=None, repeats=None, pic
         notes.append(f'layout kept {layout:.2f}')
     if tier == 'liquid':
         notes += caustic_notes(orig_rgb, rgb)
+    if atlas is not None:
+        skin_checks(base, p, atlas, orig_rgb, raven, inside, rgb, palette, errs, notes, bled, materials.fill_holes(idx, False))
     return errs, notes
+
+
+def skin_checks(base, p, atlas, orig_rgb, raven, inside, rgb, palette, errs, notes, filled=None, mat=None):
+    """A skin's own (9.6): its seams pulled together (the albedo's step across them against the
+    step inside its pieces, the normal map's tilts), the gutter (every texel outside its pieces its
+    nearest piece texel's, in every map), its mirror pieces alike where its row mirrors, the `_e`
+    and the .mat's emission where its glowing texels have one (`glow=`), a note per piece whose
+    shapes moved. filled, mat: the original with its gutter filled and its materials (1x): the seams
+    are measured where Raven's paint and the material go on across them (skins.agreement)."""
+    import redraw
+    import skins
+    in4 = atlas.mask(4)
+    step = skins.seam_steps(rgb, atlas, 4, orig=filled, mat=mat) / max(skins.inner_step(rgb, in4), 1e-9)
+    if atlas.seams() and step > SKIN_SEAM:
+        errs.append(f'seams: a step of {step:.2f} across them against the step inside its pieces (at most {SKIN_SEAM:g})')
+    maps = {suf: _load(base + suf) for suf in ('.png', '_n.png', '_orm.png', '_e.png') if os.path.exists(base + suf)}
+    if '_n.png' in maps and atlas.seams():
+        ang = skins.seam_steps(maps['_n.png'], atlas, 4, normal=True, orig=filled, mat=mat)
+        if ang > SKIN_NORMAL_SEAM:
+            errs.append(f'seams: the normal map\'s two sides {ang:.1f} degrees apart (at most {SKIN_NORMAL_SEAM:g})')
+    for suf, im in maps.items():
+        c = im[..., :3] if im.ndim == 3 and im.shape[-1] == 4 else im
+        if not np.array_equal(skins.gutter(c, in4), c):
+            errs.append(f'{suf}: the texels outside the pieces are not their nearest piece texel\'s (the gutter)')
+    if p.get('mirror') and atlas.mirrors():
+        m, n = atlas.mirror(rgb, p['mirror'], 4)
+        if n:
+            d = float(np.abs(m.astype(np.float64) - rgb.astype(np.float64)).max(axis=-1)[in4].mean())
+            if d > 2.0:
+                notes.append(f'mirror={p["mirror"]}: its mirror pieces differ by {d:.1f} of 255 on average')
+    special, _ = redraw.skin_special(raven, inside, atlas.mask(1), palette)
+    glowing = special is not None and float(p.get('glow', redraw.GLOW)) > 0
+    mat = open(base + '.mat', encoding='utf-8').read() if os.path.exists(base + '.mat') else ''
+    if glowing and ('_e.png' not in maps or 'emissive' not in mat):
+        errs.append('glowing texels without an _e and the .mat\'s emissive')
+    if not glowing and ('_e.png' in maps or 'emissive' in mat):
+        errs.append('an _e or an emissive where nothing glows')
+    low = [i for i, v in sorted(skins.piece_layout(orig_rgb, rgb, atlas.ids(1), 4).items()) if v < skins.PIECE_LOW]
+    if low:
+        notes.append(f'pieces whose shapes moved (layout kept under {skins.PIECE_LOW:g}): {", ".join(map(str, low))}')
 
 
 def flat(orig_rgb, orig_a=None):
@@ -319,7 +385,7 @@ def groups_check(pack, plan, stems, orig, palette=None):
         if r is None:
             continue
         if r != s:
-            for suf in ('.png', '_n.png', '_orm.png', '.mat'):
+            for suf in ('.png', '_n.png', '_orm.png', '_e.png', '.mat'):
                 a, b = (os.path.join(pack, 'textures', x + suf) for x in (s, r))
                 if os.path.exists(a) != os.path.exists(b) or (os.path.exists(a) and _bytes(a) != _bytes(b)):
                     out.setdefault(s, []).append(f'{suf} is not {r}\'s (a copy)')
@@ -336,7 +402,10 @@ def groups_check(pack, plan, stems, orig, palette=None):
             for u in g[:j]:
                 if t not in ims or u not in ims or orig[t].shape != orig[u].shape:
                     continue
-                inner = groups.shared_interior(orig[t], orig[u], 4, groups.tiles(plan.res, g))
+                inner = groups.shared_interior(orig[t], orig[u], 4, groups.tiles(plan.res, g),
+                                               holes=t not in getattr(plan, 'atlas', {}))
+                if t in getattr(plan, 'atlas', {}):     # a skin's pieces at 4x: the texels around them are its own gutter
+                    inner &= plan.atlas[t].mask(4)
                 # only where t took u's texels: an earlier member equal there takes precedence, and
                 # is equal to u there too
                 for k, suf in enumerate(('.png', '_n.png', '_orm.png')):
@@ -399,7 +468,8 @@ def run(ex, pack, sel, resolved, palette=None, classes=None, plan=None, orig=Non
         if res.params['mode'] == 'skip' or res.tier == 'skip':
             continue
         n += 1
-        if e.kind in ('world', 'liquid') and res.tier in redraw.TIERS:
+        atlas = getattr(plan, 'atlas', {}).get(e.stem) if plan is not None else None
+        if redraw.redrawn(e.kind, res.tier) and (e.kind != 'skin' or atlas is not None):
             own, picture = None, None
             if plan is not None and e.stem in plan.rep:
                 import groups
@@ -407,13 +477,13 @@ def run(ex, pack, sel, resolved, palette=None, classes=None, plan=None, orig=Non
                 g = plan.group[r]
                 j = g.index(r)
                 joins = redraw.plan_joins(plan, g, orig, palette) if palette is not None and getattr(plan, 'join', None) else None
-                own = groups.sources(g, orig, j, groups.tiles(plan.res, g), joins) == j
+                own = groups.sources(g, orig, j, groups.tiles(plan.res, g), joins, holes=atlas is None) == j
                 if r in getattr(plan, 'whole', {}):     # a piece: as the picture has it where pieces overlap (M86)
                     name, y, x = plan.whole[r]
                     img, _ = groups.compose([(p,) + tuple(plan.whole[p][1:]) for p in plan.pieces[name]], orig)
                     picture = img[y:y + orig[r].shape[0], x:x + orig[r].shape[1]]
             errs, notes = check_redraw(ex, pack, e, res, palette, tab, own,
-                                       plan.repeats(e.stem) if plan is not None and e.stem in plan.rep else None, picture)
+                                       plan.repeats(e.stem) if plan is not None and e.stem in plan.rep else None, picture, atlas)
         else:
             errs, notes = check(ex, pack, e, res)
         errs += grp.get(e.stem, [])

@@ -8,8 +8,8 @@ locally. The pack is derived from Raven's textures, so **it never goes into
 this repository or a release** (PLAN §4): this folder is the pipeline and the
 manifest, not images. Workflow and values: [AUTHORING.md](../../../docs/hexenlicht/AUTHORING.md).
 Since story 9.4 `texpack.py run` **redraws** the world and liquid textures that E9's labels
-give a redrawn tier ("Redraw" below); skins (until 9.6), effects, sprites and anything
-unlabeled still take 5.8's upscale:
+give a redrawn tier ("Redraw" below), since 9.6 the skins of the `skin` tier ("Skins");
+effects, sprites and anything unlabeled still take 5.8's upscale:
 
 ```
 export PNGs ──► [draft: a vision-language model proposes class + description]
@@ -86,12 +86,65 @@ cache after every map inference: without these a long run slowed from 4 s to
 
 ## Skins
 
-`texpack.py run --kind skin` makes the skins (a model's atlas, not a tile: mirrored padding,
-denoise 0.16). Light, flame, missile and effect models are class `fx`: the 4x upscale only
-(their glow is the engine's). `skin_metal` sets metallic 1 for the whole atlas, so give it
-only to atlases that are mostly metal. Check them in the game with `proof_run.ps1
--Creatures` (monsters created around demo1's courtyard; only the types the map
-precaches appear). PNG skins at 4x are about 1 GB of images in a map: ship DDS.
+A skin is an atlas: the model's pieces laid out flat on black. Since story 9.6 (DECISIONS
+M90–M97) `texpack.py run --kind skin --data <game data>` redraws the skins of the `skin` tier
+as the world's tiers are redrawn ("Redraw" below), around the model, which `skins.py` reads from
+the game's paks (mdlview.py's reader):
+
+- **The drawing**: the skin as it is around its pieces (the black too: filled, the model drew
+  kneeling figures into the angel statue's pieces), 8 texels of padding, the model's image
+  about the pack's own size but 1 to 2 megapixels, a prompt that keeps each piece's own
+  content. The **description** names the parts' materials and colours (STYLE.md §9), never
+  where pieces lie in the atlas (the model draws what words name where they put it) and small
+  features (eyes, faces, horns, gems) only as the material of the part they belong to (named,
+  they are drawn again in other pieces: a second face in the archer's hood crown).
+- **The pieces** are the texels that count: the guards blur within them, the light's fit and
+  the materials' statistics read them only. A row's `pieces=18,19,20,29:cloth|21,24,30,31:bone`
+  gives pieces (their numbers on the piece card, below) a material over their ramps' (Raven
+  painted the archer's black hood in his steel armour's ramps).
+- **The albedo** (M97) is the drawing with its light taken out, its colour and brightness pulled
+  to Raven's averages over 8 texels, its highlights damped; no added contrast, and only metals
+  brighter than Raven's. A row's `tone=full` lifts the limits of that pull (a pure red stays pure),
+  `detail=hard` draws with a prompt for polished stone and crystal (the usual one's leather and
+  hide words painted leather onto the mana pickups).
+- **Mirrors**: a row's `mirror=+y` or `-y` copies that side of the model's paint onto its
+  mirror pieces (pieces Raven laid out as mirror images on the model's two sides), before the
+  model sees the skin and again after (it doesn't keep the symmetry). An opt-in per model.
+- **Seams**: each model edge whose two sides lie apart in the atlas has them pulled to their
+  average over two texels, where Raven's colours and the material go on across it (a painted
+  boundary along a seam stays): the albedo, the normal map (by its tilts along and across the
+  edge) and the roughness model's output; the `_orm` comes after, from them.
+- **Glow**: the palette's glowing texels (eyes, gems, a glowing arrow: M49's row) get an `_e`
+  and `emissive 0.1` in the `.mat`; `glow=0` turns it off, `glow=0.2` changes it.
+  Taken from Raven's skin before `mirror=` and mirrored with it, so both eyes match; where they
+  are more than 5 % of the skin (runes) the drawing's shapes are kept in Raven's colours.
+- **The gutter**: every texel outside the pieces takes its nearest piece texel's, in every map,
+  so the filtering and mips never read the black.
+
+A model's skins that share texels are a set (M69), the texels outside their pieces never
+shared; copies (the same pixels and pieces) are drawn once. `verify` checks a skin's pieces as
+the world's textures (materials, cavities, light, layout) and fails a step across its seams
+over the step inside its pieces, normal maps more than 10° apart there, a gutter that isn't the
+pieces' and a glow without its `_e`; it notes pieces whose shapes moved.
+
+```
+& $py tools\hexenlicht\texpack\texpack.py cards --pieces --kind skin --select <list> --data <game data> --out <dir>\c
+& $py tools\hexenlicht\texpack\texpack.py run --kind skin --select <list> --data <game data> --out <pack>
+& $py tools\hexenlicht\texpack\texpack.py turntable --select <list> --pack <pack> --out <folder outside the repository>
+& $py -m http.server 8790 --bind 127.0.0.1 --directory <that folder>
+```
+
+`cards --pieces` writes a card per skin for its labels: the skin with its pieces numbered, the
+material each texel gets, the model from four sides as painted and coloured by piece, and a
+.txt with its mirror pieces and label. `turntable` writes a local page (`skinview.html`) of the
+skins on their animated models, the original beside the pack's, lit by a light that circles the
+model, with the normal map, roughness, metallic and glow; Raven's data, so the folder must lie
+outside any git working tree, and WebGL needs it served (`http.server`, then
+http://127.0.0.1:8790/). In the game: `proof_run.ps1 -Creatures` (monsters around demo1's
+courtyard; only the types the map precaches appear).
+
+Light, flame, missile and effect models are class `fx` (tier `fx`): the 4x upscale only (their
+glow is the engine's). PNG skins at 4x are about 1 GB of images in a map: ship DDS.
 
 ## What it gets wrong
 
