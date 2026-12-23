@@ -1444,21 +1444,36 @@ one[0, 0] = True
 gp = np.tile(pal[245], (4, 4, 1)).astype(np.uint8)
 check('skin_special: a skin mostly of the glowing row has none', R.skin_special(gp, np.ones((4, 4), bool), np.ones((4, 4), bool), pal)[0] is None
       and R.skin_special(np.where(one[..., None], gp, 0).astype(np.uint8), np.ones((4, 4), bool), np.ones((4, 4), bool), pal)[0].sum() == 1)
+# eyes=: named texels count as glowing in a named box only, and a box that finds none is refused
+eyp = np.zeros((4, 4, 3), np.uint8)
+eyp[0, 0] = eyp[0, 3] = pal[127]
+eym = R.skin_special(eyp, np.ones((4, 4), bool), np.ones((4, 4), bool), pal, (((2, 0, 3, 1), (127, 137)),))[0]
+eyo = np.ones((4, 4), bool)
+eyo[0, 3] = False       # the texel off the pieces
+eyn = True
+for ins_, cols_ in ((np.ones((4, 4), bool), (137,)), (eyo, (127,))):
+    try:
+        R.skin_special(eyp, ins_, np.ones((4, 4), bool), pal, (((2, 0, 3, 1), cols_),), 'x')
+        eyn = False
+    except ValueError:
+        pass
+check('skin_special: eyes= takes the named colours in the named box, none found on the pieces is refused', eym is not None and eym.sum() == 1 and eym[0, 3] and eyn)
 # the manifest's skin keys
 srow = lambda o: [{'pattern': 'models/x.mdl_0', 'purpose': 'creature', 'tier': 'skin', 'class': 'skin', 'family': '', 'regions': '*=hide',  # noqa: E731
                    'description': 'a beast', 'overrides': o, 'source': 'claude'}]
-rs = M.resolve('models/x.mdl_0', 'skin', srow('mirror=-y;pieces=1,2:cloth|3:bone;glow=0.2;detail=hard;tone=full'), classes)
+rs = M.resolve('models/x.mdl_0', 'skin', srow('mirror=-y;pieces=1,2:cloth|3:bone;glow=0.2;detail=hard;tone=full;eyes=1,2,3,4:127,137|5,6,7,8:127'), classes)
 bad = []
 for o, kind in (('mirror=x', 'skin'), ('mirror=-y', 'world'), ('pieces=1:cloth', 'world'), ('pieces=a:cloth', 'skin'), ('glow=-1', 'skin'),
-                ('detail=soft', 'skin'), ('tone=full', 'world')):
+                ('detail=soft', 'skin'), ('tone=full', 'world'), ('eyes=1,2,3,4:127', 'world'), ('eyes=1,2,3,4:256', 'skin'), ('eyes=1:127', 'skin')):
     try:
         M.resolve('models/x.mdl_0', kind, srow(o), classes)
         bad.append(o)
     except ValueError:
         pass
-check('manifest: a skin\'s mirror=+y/-y, pieces=, glow=, detail= and tone=, the wrong ones refused',
+check('manifest: a skin\'s mirror=+y/-y, pieces=, glow=, detail=, tone= and eyes=, the wrong ones refused',
       rs.params['mirror'] == '-y' and rs.params['pieces'] == (((1, 2), 'cloth'), ((3,), 'bone')) and rs.params['glow'] == 0.2
-      and rs.params['detail'] == 'hard' and rs.params['tone'] == 'full' and not bad, str(bad))
+      and rs.params['detail'] == 'hard' and rs.params['tone'] == 'full'
+      and rs.params['eyes'] == (((1, 2, 3, 4), (127, 137)), ((5, 6, 7, 8), (127,))) and not bad, str(bad))
 mt = MT2.table(classes)
 ix, nmz, vz = MT2.piece_materials(np.zeros((16, 32), np.int32), ['(class)'], [MT2.class_values(rs.params)], at.ids(1), ((tuple([at.island_of[1]]), 'cloth'),), mt)
 check('materials: a piece\'s material over its ramps\'', 'cloth' in nmz and (ix[at.ids(1) == at.island_of[1]] == nmz.index('cloth')).all()
@@ -1536,6 +1551,25 @@ with tempfile.TemporaryDirectory() as tmp:
     check('verify: a skin\'s damaged gutter, glow and .mat fail', not silent, str(silent))
     _, _, (made_s2) = (None, None, rd_s.run(['models/fold.mdl_0']))
     check('redraw run: a skin\'s second run makes nothing', made_s2[0] == 0 and made_s2[2] == 0, str(made_s2))
+    # eyes= through the run and verify: a skin without the glowing row, one of its plain texels named
+    ex_y, out_y = os.path.join(tmp, 'ex_y'), os.path.join(tmp, 'pack_y')
+    os.makedirs(os.path.join(ex_y, 'textures', 'models'))
+    sk_y = sk.copy()
+    sk_y[5, 4] = pal9[31]
+    Image.fromarray(sk_y).save(os.path.join(ex_y, 'textures', 'models', 'fold.mdl_0.png'))
+    with open(os.path.join(ex, 'textures.csv'), encoding='utf-8') as f, open(os.path.join(ex_y, 'textures.csv'), 'w', encoding='utf-8') as g:
+        g.write(f.read())
+    ents_y, rows_y = P.load_export(ex_y), [dict(rows_s[0], overrides='eyes=4,5,4,5:31')]
+    rd_y = RD.Redraw(ex_y, out_y, classes, FakeComfy9(), ents_y, rows_y, {}, {}, pal9, restart_every=0, log=lambda m: None, models=FakeModels())
+    rd_y.maps = FakeMaps9()
+    rd_y.run(['models/fold.mdl_0'])
+    e_y = os.path.join(out_y, 'textures', 'models', 'fold.mdl_0_e.png')
+    lit_y = np.asarray(Image.open(e_y).convert('RGB')).max(-1) if os.path.exists(e_y) else np.zeros((64, 128))
+    with contextlib.redirect_stdout(_io.StringIO()):
+        _, _, plan_y = RD.export_plan(ex_y, ents_y, rows_y, classes, {}, {}, FakeModels())
+        errs_y, _ = V.check_redraw(ex_y, out_y, ents_y['models/fold.mdl_0'], rd_y.res['models/fold.mdl_0'], pal9, mt, atlas=plan_y.atlas['models/fold.mdl_0'])
+    check('redraw run: eyes= glows where it says, and verify knows', lit_y[20:24, 16:20].mean() > 0 and not lit_y[~np.isin(seam_px, [seam_px[21, 17], -1])].any() and not errs_y,
+          f'{lit_y[20:24, 16:20].mean():.1f} {errs_y}')
     rows_s0 = [dict(rows_s[0], overrides='glow=0')]
     rd_s0 = RD.Redraw(ex, out, classes, FakeComfy9(), ents_s, rows_s0, {}, {}, pal9, restart_every=0, log=lambda m: None, models=FakeModels())
     rd_s0.maps = FakeMaps9()

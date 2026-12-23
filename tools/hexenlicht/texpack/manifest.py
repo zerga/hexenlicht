@@ -184,6 +184,21 @@ def resolve(stem, kind, rows, classes):
                 out.append((tuple(int(x) for x in m.group(1).split(',')), m.group(2)))
             params[k] = tuple(out)
             continue
+        # a skin's `eyes=110,80,120,81:127,137|...`: texels (a box x0,y0,x1,y1 on the atlas: palette
+        # colours) that are kept and glow as the palette's glowing row does (the fire imp's eyes are
+        # painted in plain colours, 9.6)
+        if k == 'eyes':
+            if kind != 'skin':
+                raise ValueError(f"{stem}: eyes= is a skin's")
+            out = []
+            for part in v.split('|'):
+                m = re.fullmatch(r'(\d+(?:,\d+){3}):(\d+(?:,\d+)*)', part.replace(' ', ''))
+                cols = tuple(int(x) for x in m.group(2).split(',')) if m else ()
+                if not m or max(cols) > 255:
+                    raise ValueError(f"{stem}: eyes={v}: eyes=<x0>,<y0>,<x1>,<y1>:<palette colour>,<colour>|...")
+                out.append((tuple(int(x) for x in m.group(1).split(',')), cols))
+            params[k] = tuple(out)
+            continue
         if k == 'glow':     # a skin's glowing texels' emission (9.6): `glow=0` none
             if kind != 'skin':
                 raise ValueError(f"{stem}: glow= is a skin's")

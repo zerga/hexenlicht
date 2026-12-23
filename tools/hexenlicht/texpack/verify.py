@@ -272,11 +272,11 @@ def check_redraw(ex, pack, entry, res, palette, tab, own=None, repeats=None, pic
     if tier == 'liquid':
         notes += caustic_notes(orig_rgb, rgb)
     if atlas is not None:
-        skin_checks(base, p, atlas, orig_rgb, raven, inside, rgb, palette, errs, notes, bled, materials.fill_holes(idx, False))
+        skin_checks(base, p, atlas, orig_rgb, raven, inside, rgb, palette, errs, notes, bled, materials.fill_holes(idx, False), entry.stem)
     return errs, notes
 
 
-def skin_checks(base, p, atlas, orig_rgb, raven, inside, rgb, palette, errs, notes, filled=None, mat=None):
+def skin_checks(base, p, atlas, orig_rgb, raven, inside, rgb, palette, errs, notes, filled=None, mat=None, stem=''):
     """A skin's own (9.6): its seams pulled together (the albedo's step across them against the
     step inside its pieces, the normal map's tilts), the gutter (every texel outside its pieces its
     nearest piece texel's, in every map), its mirror pieces alike where its row mirrors, the `_e`
@@ -304,7 +304,7 @@ def skin_checks(base, p, atlas, orig_rgb, raven, inside, rgb, palette, errs, not
             d = float(np.abs(m.astype(np.float64) - rgb.astype(np.float64)).max(axis=-1)[in4].mean())
             if d > 2.0:
                 notes.append(f'mirror={p["mirror"]}: its mirror pieces differ by {d:.1f} of 255 on average')
-    special, _ = redraw.skin_special(raven, inside, atlas.mask(1), palette)
+    special, _ = redraw.skin_special(raven, inside, atlas.mask(1), palette, p.get('eyes'), stem)
     glowing = special is not None and float(p.get('glow', redraw.GLOW)) > 0
     mat = open(base + '.mat', encoding='utf-8').read() if os.path.exists(base + '.mat') else ''
     if glowing and ('_e.png' not in maps or 'emissive' not in mat):

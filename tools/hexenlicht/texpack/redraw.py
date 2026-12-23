@@ -360,10 +360,28 @@ def special_mask(rgb, palette):
     return m if m.any() else None
 
 
-def skin_special(rgb, inside, pieces, palette):
+def eye_texels(rgb, inside, palette, eyes, stem=''):
+    """A row's `eyes=` (9.6): the texels drawn in the named palette colours inside the named boxes of
+    the atlas (((x0, y0, x1, y1), colours), ...; both corners included) and the model's pieces (inside). A box that finds none is a mistake."""
+    out = np.zeros(rgb.shape[:2], bool)
+    for (x0, y0, x1, y1), cols in eyes:
+        box = np.zeros_like(out)
+        box[y0:y1 + 1, x0:x1 + 1] = True
+        m = box & inside & (rgb[..., None, :] == palette[list(cols)]).all(-1).any(-1)
+        if not m.any():
+            raise ValueError(f"{stem}: eyes=: no texel of its pieces in the colours {', '.join(map(str, cols))} in {x0},{y0},{x1},{y1}")
+        out |= m
+    return out
+
+
+def skin_special(rgb, inside, pieces, palette, eyes=None, stem=''):
     """A skin's glowing texels (as Raven drew it, not mirrored) and their share of its pieces;
-    (None, share) where there are none or it is mostly them (a fireball: nothing of it is an eye)."""
+    (None, share) where there are none or it is mostly them (a fireball: nothing of it is an eye).
+    eyes: a row's `eyes=`, texels that count as glowing in the palette's other colours."""
     m = special_mask(rgb, palette)
+    if eyes and palette is not None:
+        e = eye_texels(rgb, inside, palette, eyes, stem)
+        m = e if m is None else m | e
     if m is None or not (m & inside).any():
         return None, 0.0
     share = float((m & inside)[pieces].mean())
@@ -866,7 +884,7 @@ class Redraw:
                            'mirror': keep and [keep, geo, MIRROR_VERSION]})
         idx, names, values = materials.texel_materials(rgb, isl_alpha, self.palette, res.regions, p, self.mtab)
         idx, names, values = materials.piece_materials(idx, names, values, at.ids(1), p.get('pieces'), self.mtab, stem, len(at.islands))
-        special, share = skin_special(raven, op1, isl1, self.palette)
+        special, share = skin_special(raven, op1, isl1, self.palette, p.get('eyes'), stem)
         glow = float(p.get('glow', GLOW))
         glowing = special is not None and glow > 0
         stage_key = _key(b'', {'v': REDRAW_VERSION, 'skin': SKIN_VERSION, 'tier': tier, 'params': p, 'maps': [models['normal'], models['roughness']],

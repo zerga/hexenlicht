@@ -118,6 +118,9 @@ the game's paks (mdlview.py's reader):
   and `emissive 0.1` in the `.mat`; `glow=0` turns it off, `glow=0.2` changes it.
   Taken from Raven's skin before `mirror=` and mirrored with it, so both eyes match; where they
   are more than 5 % of the skin (runes) the drawing's shapes are kept in Raven's colours.
+  Eyes in plain colours, which the model may leave out (the fire imp's), are named by a row's
+  `eyes=110,80,120,81:127,137|...`: boxes on the atlas (x0,y0,x1,y1, both corners included) and
+  the palette colours in them, kept and glowing the same way.
 - **The gutter**: every texel outside the pieces takes its nearest piece texel's, in every map,
   so the filtering and mips never read the black.
 

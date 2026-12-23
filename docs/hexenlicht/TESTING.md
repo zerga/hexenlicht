@@ -716,7 +716,7 @@ The skins through the redraw (`tools/hexenlicht/texpack`: `skins.py`, `redraw.py
 5. **Looking:** `texpack.py turntable` beside the originals, or the DDS pack (`pack_dds.ps1`, in
    PowerShell 7) in a data copy, `r_materials 0`/`1` to compare. `verify` doesn't see everything:
    it passed the archer's unequal eyes, the leathery mana (both found by the owner in the game)
-   and the imp, whose red eyes the model left out of its drawing.
+   and the fire imp, whose red eyes the model had left out of its drawing (`eyes=` since).
 6. **In the game:** `proof_run.ps1 -Creatures -Pack <pack> -Data <data copy>` (demo1 creates the
    imp and the archer).
    2026-12-23, Debug, 1280x720, the DDS pack (1,823 files, 1.0 GB): `vk_materials problems`
