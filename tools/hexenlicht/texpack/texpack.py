@@ -110,9 +110,19 @@ def label_filter(a, sel, res):
     return sel
 
 
+def skin_models(sel, data):
+    """The models behind the skins (9.6), read from the game data's paks, where the selection has
+    a skin; else None (a world texture's plan doesn't need them)."""
+    if not any(e.kind == 'skin' for e in sel):
+        return None
+    import skins
+    return skins.Models(data)
+
+
 def cmd_run(a):
-    """The world and liquid textures of the redrawn tiers through redraw.py (9.1's pipeline, since
-    9.4), the rest (skins until 9.6, fx, sprites, anything unlabeled) through 5.8's."""
+    """The world and liquid textures of the redrawn tiers and the skins of the `skin` tier through
+    redraw.py (9.1's pipeline, since 9.4; skins since 9.6), the rest (fx, sprites, anything
+    unlabeled) through 5.8's."""
     from comfy import Comfy
     import redraw
     ex, entries, sel = selection(a)
@@ -120,7 +130,7 @@ def cmd_run(a):
     rows = manifest.load_manifest(a.manifest)
     res = resolve_all(sel, rows, classes)
     sel = label_filter(a, sel, res)
-    v2 = [e for e in sel if e.kind in ('world', 'liquid') and res[e.stem].tier in redraw.TIERS]
+    v2 = [e for e in sel if redraw.redrawn(e.kind, res[e.stem].tier)]
     sel = [e for e in sel if e not in v2]
     out = os.path.abspath(a.out)
     print(f"texpack run: {len(v2) + len(sel)} textures from {ex} into {out}" + (f" ({len(v2)} redrawn)" if v2 else ''))
@@ -138,7 +148,7 @@ def cmd_run(a):
             leads = {f: r['lead'] for f, r in fams.items() if r.get('lead')}
             rd = redraw.Redraw(ex, out, classes, c, entries, rows, census.load(census.default_census()), leads, palette,
                                seed=9100 if a.seed is None else a.seed, front=a.front, restart_every=a.restart_every,
-                               finishes=labels.finishes(fams))
+                               finishes=labels.finishes(fams), models=skin_models(v2, data))
             made, unchanged, written = rd.run([e.stem for e in v2], force=a.force, reuse=a.reuse)
             done, skipped = done + made, skipped + unchanged
             print(f"redraw: {made} drawn, {unchanged} unchanged, {written} written to textures\\")
@@ -328,6 +338,15 @@ def cmd_calibrate(a):
     return 0
 
 
+def cmd_turntable(a):
+    import skinview
+    ex, entries, sel = selection(a)
+    sel = [e for e in sel if e.kind == 'skin']
+    if not sel:
+        raise SystemExit('turntable: no skins selected (--kind skin, --stems models/imp.mdl_0, ...)')
+    return 0 if skinview.write(ex, sel, a.pack, a.out, a.data or default_data()) else 1
+
+
 def cmd_verify(a):
     import verify
     import redraw
@@ -337,7 +356,7 @@ def cmd_verify(a):
     res = resolve_all(sel, rows, classes)
     sel = label_filter(a, sel, res)
     palette = plan = orig = None
-    if any(e.kind in ('world', 'liquid') and res[e.stem].tier in redraw.TIERS for e in sel):
+    if any(redraw.redrawn(e.kind, res[e.stem].tier) for e in sel):
         import census
         import labels
         data = a.data or default_data()
@@ -345,7 +364,7 @@ def cmd_verify(a):
         if palette is None:
             raise SystemExit(f"no data1\\pak0.pak in {data} (--data): the redraw's materials per region need the palette")
         leads = {f: r['lead'] for f, r in labels.load_families(a.families).items() if r.get('lead')}
-        _, orig, plan = redraw.export_plan(ex, entries, rows, classes, census.load(census.default_census()), leads)
+        _, orig, plan = redraw.export_plan(ex, entries, rows, classes, census.load(census.default_census()), leads, skin_models(sel, data))
     return verify.run(ex, os.path.abspath(a.pack), sel, res, palette, classes, plan, orig)
 
 
@@ -430,6 +449,42 @@ def label_inputs(a):
     return labels, ex, entries, sel, palette, cen
 
 
+def pieces_cards(ex, sel, rows, classes, palette, data, out):
+    """A card per skin for naming its pieces (9.6; skins.pieces_card): its atlas with the pieces
+    numbered, the material each texel gets from its label (`pieces=` included), the model from four
+    sides as drawn and by piece; a .txt beside it with the model's facts and the label."""
+    import numpy as np
+    import materials
+    import mdlview
+    import skins
+    models = skins.Models(data)
+    tab = materials.table(classes)
+    n = 0
+    for e in sel:
+        at = models.atlas(e)
+        if at is None:
+            print(f"{e.stem}: its model is not in the paks of {data}")
+            continue
+        res = manifest.resolve(e.stem, e.kind, rows, classes)
+        rgb, alpha = pipeline.read_png(os.path.join(ex, e.file))
+        isl = np.where(at.mask(1) & ((alpha > 0) if alpha is not None else True), 255, 0).astype(np.uint8)
+        idx, names, _ = materials.texel_materials(rgb, isl, palette, res.regions, res.params, tab)
+        idx, names, _ = materials.piece_materials(idx, names, list(range(len(names))), at.ids(1), res.params.get('pieces'), tab, e.stem, len(at.islands))
+        base = f"{out}_{e.stem.replace('models/', '').replace('/', '_')}"
+        at.m['name'] = e.stem
+        skins.pieces_card(at.m, at, rgb, base + '.png', mats=(idx, names))
+        L, W, H = mdlview.size_m(at.m)
+        mir = ', '.join(f"{k_} {a_}{'' if a_ == b_ else '+' + str(b_)}" for k_, a_, b_, _ in at.mirrors()) or 'none'
+        over = ';'.join(r['overrides'] for r in res.rows if r['overrides'])
+        with open(base + '.txt', 'w', encoding='utf-8', newline='\n') as f:
+            f.write(f"{e.stem} {e.w}x{e.h} | {len(at.islands)} pieces, {len(at.seams())} seam edges | mirror pieces: {mir}"
+                    f" | about {L:.1f} x {W:.1f} x {H:.1f} m\n"
+                    f"purpose {res.purpose} | tier {res.tier} | class {res.cls} | family {res.family}\n"
+                    f"regions {res.regions}\noverrides {over}\ndescription {res.description}\n")
+        n += 1
+    return n
+
+
 def cmd_cards(a):
     labels, ex, entries, sel, palette, cen = label_inputs(a)
     if not a.frames:
@@ -473,6 +528,10 @@ def cmd_cards(a):
     if a.overview:
         n = labels.overview(ex, sel, rows, classes, a.out)
         print(f"texpack cards: {len(sel)} textures on {n} overview pages -> {a.out}_NN.png")
+        return 0
+    if skins and a.pieces:
+        n = pieces_cards(ex, sel, rows, classes, palette, a.data or default_data(), a.out)
+        print(f"texpack cards: {n} skins' piece cards -> {a.out}_<skin>.png and .txt")
         return 0
     if skins:
         n = labels.skin_cards(ex, sel, rows, classes, palette, labels.Models(a.data or default_data()), a.out,
@@ -628,6 +687,12 @@ def main():
     p.add_argument('--shots', required=True, help='where the PNGs and packviews.csv go')
     p.add_argument('--views', help='9.2\'s shots of the originals, for runs without -Before (default: $TEXPACK_HOME\\views)')
     p.set_defaults(f=cmd_packviews)
+    p = sub.add_parser('turntable', help='skins on their models beside a pack\'s, animated and lit, in a local page (9.6; outside the repository)')
+    add_select(p)
+    p.add_argument('--pack', required=True)
+    p.add_argument('--out', required=True, help='a folder outside any git working tree (Raven\'s data)')
+    p.add_argument('--data', help='the game data folder whose paks have the models')
+    p.set_defaults(f=cmd_turntable)
     p = sub.add_parser('verify', help='check a pack against the spec and the originals')
     add_select(p)
     add_label_filters(p)
@@ -684,6 +749,7 @@ def main():
             p.add_argument('--frames', action='store_true', help='a card for every frame of an animation')
             p.add_argument('--overview', action='store_true', help='the originals only, 60 to a page, with their stems and labels')
             p.add_argument('--family', help='only these families (comma-separated), members side by side')
+            p.add_argument('--pieces', action='store_true', help='skins: a card per skin for naming its pieces (9.6): numbered, their materials, the model by piece')
         p.set_defaults(f=f)
     p = sub.add_parser('census', help='the census of every world texture from the maps, and its views (census.csv)')
     p.add_argument('--export')

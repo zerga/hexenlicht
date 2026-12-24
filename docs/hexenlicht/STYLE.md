@@ -246,8 +246,19 @@ doesn't use.
   the model's grey parts. Chitin and wing membranes are `hide`, fur and feathers `hair`, snow
   `ice`, fired clay `tile`.
 - **description**: what the model is, then its parts' materials and colors (body, head,
-  clothing, armour, weapon, base) and the condition; not the atlas's layout. 9.6 adds a
-  description per piece of the atlas.
+  clothing, armour, weapon, base) and the condition; never the atlas's layout or where a piece
+  lies (the redraw draws what words name where they put it), and small features (eyes, faces,
+  horns, gems, emblems) only as the material and color of the part they belong to: named, they
+  are drawn again in other pieces (9.6, M91: a second face in the archer's hood crown). A
+  feature that is most of the skin (a skull pickup, an orb) is named once.
+- **pieces** (9.6, M92): a row's `pieces=` gives whole pieces of the atlas (the numbers on
+  `cards --pieces`) a material where Raven painted them in another material's ramps (the
+  archer's black hood in his armour's steel greys); `mirror=+y|-y` (M94) evens a lopsided
+  model, `glow=` (M95) the strength of its glowing texels; `detail=hard` (M97) for a
+  skin of polished stone or crystal in pure colours (the mana); `detail=flat` (M98)
+  for a sheet without black around its pieces (an ice shard, a snow pile) or whose thing the
+  redraw would draw instead (a chair, a catapult): its description names materials only
+  ("dark red-brown oak planks, iron straps"), never the thing.
 - **family**: a model group whose skins should read alike (hub `models`, prefix `md-`): a
   creature's body, head and limbs (`md-imp`, `md-golem`), a boss with its mount (`md-death`),
   a player class and its head (`md-paladin`), a class's weapons in the hand and as pickups

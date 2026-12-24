@@ -50,6 +50,7 @@ import groups  # noqa: E402
 import manifest  # noqa: E402
 import materials  # noqa: E402
 import pipeline  # noqa: E402
+import skins  # noqa: E402
 from imaging import _blur, _box, _corr, _enc, _from_oklab, _highpass, _lin, _oklab, _smooth  # noqa: E402,F401
 from pipeline import LUM  # noqa: E402
 
@@ -58,7 +59,7 @@ REF_PIXELS = 512 * 512          # the hero's drawing as a reference: no slower t
 WHOLE_SCALE = 2.0               # a whole's model image at most this many times GEN_PIXELS (9.5, M87)
 GEN = {'steps': 4, 'cfg': 1.0}  # klein, distilled
 
-TIERS = ('reimagine', 'layout', 'faithful', 'painting', 'glass', 'liquid', 'lava')     # what texpack.py run redraws
+TIERS = ('reimagine', 'layout', 'faithful', 'painting', 'glass', 'liquid', 'lava', 'skin')     # what texpack.py run redraws
 PROMPT_A = {
     'reimagine': (
         "Turn this low-resolution game texture into a high-resolution photorealistic material texture of {desc}. "
@@ -96,6 +97,34 @@ PROMPT_A['painting'] = (
     "Soft even frontal light. A flat orthographic view filling the whole image edge to edge.")
 PROMPT_A['liquid'] = PROMPT_A['faithful']
 PROMPT_A['lava'] = PROMPT_A['faithful']
+# skin (9.6): a model's atlas, each piece kept as it is. 9.6's spike: the angel statue's pieces
+# stayed grey stone without invented figures under it ("repaint every piece ... keep every piece
+# where it is" drew some red stone and, given a filled background, kneeling figures in them);
+# the pieces placed in words drew what they named where the words put it (horns onto the
+# archer's pauldrons), so the description names materials and colors, not where pieces lie
+PROMPT_A['skin'] = (
+    "This is the texture atlas of a 3D game model, its pieces laid out flat on a black background: {desc}. "
+    "Restore every piece at high resolution as real materials: scratches, dents and wear in metal, grain in leather and wood, "
+    "weave in cloth, pores, wrinkles and scales in skin and hide. Each piece keeps exactly its own content, outlines and colors: "
+    "do not add, remove or move anything, and do not draw faces, eyes, horns, figures or ornaments where the piece has none. "
+    "Soft even frontal light, no cast shadows, no text.")
+# `detail=hard`: the soft materials' words painted leather grain onto the mana's crystal
+PROMPT_SKIN_HARD = (
+    "This is the texture atlas of a 3D game model, its pieces laid out flat on a black background: {desc}. "
+    "Restore every piece at high resolution as the real, hard, smooth material, with clean flat surfaces, crisp edges, "
+    "fine natural variation inside the material and a few small chips. Each piece keeps exactly its own content, outlines and colors: "
+    "do not add, remove or move anything. Soft even frontal light, no cast shadows, no text.")
+# `detail=flat`: an atlas the model takes for a picture of the object. "Its pieces laid out flat on a
+# black background" and a description of the thing (a chair, a catapult, a shard of ice) drew that
+# thing on black across the sheet, the pieces under the black lost (the owner's playtest, 2026-12-24);
+# this names patches of material only, filled to their edges, and so must the row's description
+PROMPT_SKIN_FLAT = (
+    "This is a flat sheet of surface material samples: {desc}. "
+    "Redraw the whole sheet at high resolution as the same flat samples of real material, seen straight from the front. "
+    "Every patch stays exactly where it is, with its own outline, brightness and colors, and is filled with its material right up to its edges. "
+    "It is not a picture of an object: draw no object, no scene, no depth, no gaps and no black areas that are not there now. "
+    "Soft even frontal light, no cast shadows, no text.")
+SKIN_PROMPTS = {'hard': PROMPT_SKIN_HARD, 'flat': PROMPT_SKIN_FLAT}
 # the hero as image 2 (9.4's spike: the material followed it, the layout stayed image 1's)
 PROMPT_REF = (" Image 2 is only a reference for the material: draw the surfaces of image 1 as the same {noun}, "
               "with the same kind of detail, grain, wear and finish as image 2, but keep image 1's own layout, shapes and colors.")
@@ -112,6 +141,17 @@ COLOR_GUARD = {'reimagine': (0.8, 1 / 10), 'layout': (1.0, 1 / 24), 'faithful': 
 NO_LIGHT_GUARD = ('glass',)
 SPECIAL = range(240, 255)           # the palette's saturated row (the archer's green eyes are 243-246): kept as Raven drew it
 LIGHT_GUARD = 1 / 4                 # light_guard's scale: the original's broad lightness, coarser than the parts
+# skins (9.6; DECISIONS M90-): the skin as it is around its pieces (the black too: with it filled the
+# model drew figures into the angel statue's pieces), a padding of 8 texels (it doesn't tile: a
+# quarter of its side only takes pixels from the pieces), the model's image about the pack's own size
+# but 1 to 2 megapixels (9.6's spike: layout kept 0.72 at 1 MP, 0.78 at 2; the archer's mask kept),
+# the light guard at a 32nd (Raven's painted form shading: the models are low-poly) inside the pieces
+SKIN_PAD = 8
+SKIN_SCALE = 2.0
+SKIN_GUARD = 1 / 32
+SKIN_REBALANCE = (0.8, 1.25)  # a skin set's own texels' brightness factor at most (_rebalance)
+SEAM_PASSES = 3                     # a skin's seam blends (_draw_skin): where seams meet one pass leaves a step
+GLOW = 0.1                          # a skin's glowing texels' emission (`glow=`; 0: none): the archer's eye in the game
 
 
 # -- the workflow ----------------------------------------------------------------
@@ -246,10 +286,19 @@ def take_light_out(rgb, normal, r, front=FRONT, mask=None, wrap=False):
     return _enc(out * (y0 / y1 if y1 > 0 else 1.0)), c
 
 
-def color_guard(orig, rgb, strength, frac, wrap=False, mask=None):
+def _guard_blur(inside):
+    """The guards' blur: everywhere, or within `inside` only (a skin's pieces: the black around a
+    piece neither darkens nor greys its edge, skins.masked_smooth)."""
+    if inside is None:
+        return _smooth
+    return lambda y, r, wrap=False: skins.masked_smooth(y, inside, r, lambda a, rr: _smooth(a, rr, wrap))
+
+
+def color_guard(orig, rgb, strength, frac, wrap=False, mask=None, inside=None):
     """Puts the original's broad colors back: in Oklab, the result's a and b blurred at frac of
     the texture's short side are replaced by the original's (upscaled smoothly), times strength;
-    lightness is left to the brightness match. Keeps the stone-by-stone hue of Raven's palette."""
+    lightness is left to the brightness match. Keeps the stone-by-stone hue of Raven's palette.
+    inside: blurred within these texels only, and only they changed (a skin's pieces, 9.6)."""
     if strength <= 0:
         return rgb
     h, w = rgb.shape[:2]
@@ -257,15 +306,17 @@ def color_guard(orig, rgb, strength, frac, wrap=False, mask=None):
     r = max(2, int(min(h, w) * frac))
     lab_o, lab = _oklab(_lin(o)), _oklab(_lin(rgb))
     out = lab.copy()
+    blur = _guard_blur(inside)
+    mask = inside if inside is not None else mask
     for k in (1, 2):
-        out[..., k] = lab[..., k] + strength * (_smooth(lab_o[..., k], r, wrap) - _smooth(lab[..., k], r, wrap))
+        out[..., k] = lab[..., k] + strength * (blur(lab_o[..., k], r, wrap) - blur(lab[..., k], r, wrap))
     res = _enc(_from_oklab(out))
     if mask is not None:
         res = np.where(mask[..., None], res, rgb)
     return res
 
 
-def light_guard(orig, rgb, frac=None, mask=None):
+def light_guard(orig, rgb, frac=None, mask=None, inside=None):
     """Takes out the light take_light_out can't see: a soft gradient across the whole drawing (the
     model's frontal light falling off; 9.4's oak planks came out a third darker at one end), which
     the normal map doesn't explain, so a tiled wall bands. The result's log luminance blurred at
@@ -273,7 +324,8 @@ def light_guard(orig, rgb, frac=None, mask=None):
     kept: Raven's broad light and dark pattern, at a scale coarser than the parts. Hue kept; the
     brightness match follows. The blur mirrors the edges even where the texture tiles: the
     falloff doesn't wrap round, and a wrapped blur averages the dark end with the light one right
-    where the band is (a synthetic falloff kept 0.75 of its step that way)."""
+    where the band is (a synthetic falloff kept 0.75 of its step that way). inside: blurred within
+    these texels only, and only they changed (a skin's pieces, 9.6)."""
     frac = LIGHT_GUARD if frac is None else frac
     h, w = rgb.shape[:2]
     o = np.asarray(Image.fromarray(orig).resize((w, h), Image.BICUBIC))
@@ -281,7 +333,9 @@ def light_guard(orig, rgb, frac=None, mask=None):
     lin = _lin(rgb)
     lo = np.log(np.maximum(_lin(o) @ LUM, 1e-4))
     ly = np.log(np.maximum(lin @ LUM, 1e-4))
-    d = _smooth(lo, r, False) - _smooth(ly, r, False)
+    blur = _guard_blur(inside)
+    mask = inside if inside is not None else mask
+    d = blur(lo, r, False) - blur(ly, r, False)
     d -= d[mask].mean() if mask is not None and mask.any() else d.mean()
     res = _enc(lin * np.exp(d)[..., None])
     if mask is not None:
@@ -316,6 +370,34 @@ def special_mask(rgb, palette):
     pk = palette[:, 0].astype(np.int32) << 16 | palette[:, 1].astype(np.int32) << 8 | palette[:, 2]
     m = np.isin(key, pk[list(SPECIAL)])
     return m if m.any() else None
+
+
+def eye_texels(rgb, inside, palette, eyes, stem=''):
+    """A row's `eyes=` (9.6): the texels drawn in the named palette colours inside the named boxes of
+    the atlas (((x0, y0, x1, y1), colours), ...; both corners included) and the model's pieces (inside). A box that finds none is a mistake."""
+    out = np.zeros(rgb.shape[:2], bool)
+    for (x0, y0, x1, y1), cols in eyes:
+        box = np.zeros_like(out)
+        box[y0:y1 + 1, x0:x1 + 1] = True
+        m = box & inside & (rgb[..., None, :] == palette[list(cols)]).all(-1).any(-1)
+        if not m.any():
+            raise ValueError(f"{stem}: eyes=: no texel of its pieces in the colours {', '.join(map(str, cols))} in {x0},{y0},{x1},{y1}")
+        out |= m
+    return out
+
+
+def skin_special(rgb, inside, pieces, palette, eyes=None, stem=''):
+    """A skin's glowing texels (as Raven drew it, not mirrored) and their share of its pieces;
+    (None, share) where there are none or it is mostly them (a fireball: nothing of it is an eye).
+    eyes: a row's `eyes=`, texels that count as glowing in the palette's other colours."""
+    m = special_mask(rgb, palette)
+    if eyes and palette is not None:
+        e = eye_texels(rgb, inside, palette, eyes, stem)
+        m = e if m is None else m | e
+    if m is None or not (m & inside).any():
+        return None, 0.0
+    share = float((m & inside)[pieces].mean())
+    return (m & inside if share <= SKIN_SPECIAL_MAX else None), share
 
 
 def keep_special(alb, orig, special, wrap=False):
@@ -362,19 +444,19 @@ def color_drift(orig, out):
     return float(np.sqrt(((a[:h, :w, 1:] - b[:h, :w, 1:]) ** 2).sum(axis=2)).mean())
 
 
-def layout_kept(orig, out, ratio=None):
+def layout_kept(orig, out, ratio=None, mask=None):
     """The original's shapes in the result: the correlation of their luminance detail, the
     result scaled down to the original's size. ratio: per texel of the original its material's
     albedo ratio (materials.ratio_map: metals 5 times brighter than the stone around them would
-    read as moved shapes)."""
+    read as moved shapes). mask: the original's texels that count (a skin's pieces, 9.6)."""
     k = out.shape[0] // orig.shape[0]
-    a = _lin(orig) @ LUM
+    a = _lin(orig[..., :3]) @ LUM
     if ratio is not None:
         a = a * ratio[:a.shape[0], :a.shape[1]]
-    b = _box(_lin(out) @ LUM, k)
+    b = _box(_lin(out[..., :3]) @ LUM, k)
     h, w = min(a.shape[0], b.shape[0]), min(a.shape[1], b.shape[1])
     r = max(2, min(h, w) // 8)
-    return _corr(_highpass(a[:h, :w], r), _highpass(b[:h, :w], r))
+    return _corr(_highpass(a[:h, :w], r), _highpass(b[:h, :w], r), None if mask is None else mask[:h, :w])
 
 
 def dark_fraction(rgb, q=0.2, mask=None):
@@ -390,7 +472,11 @@ def dark_fraction(rgb, q=0.2, mask=None):
 
 REDRAW_VERSION = '9.5.2'    # bump when a stage's output changes: a run then redoes what an older one made
 FINISH_VERSION = '9.5.4'    # bump when the last step's changes (unify): a run then rewrites textures only
+MIRROR_VERSION = 2          # skins.Atlas.mirror's: a change draws the skins with `mirror=` again
+SKIN_VERSION = '9.6.10'     # bump when a skin's own stages change (_draw_skin): the world's stay as they are
+
 SPECIAL_MAX = 0.05          # a texture mostly in the special row (rtex465, the water) is redrawn, not kept
+SKIN_SPECIAL_MAX = 0.3      # a skin's limit: the mana's runes are 5-8 % of it, the Purifier's glow 23 %
 MAPS = ('.png', '_n.png', '_orm.png')
 STALE = ('_n.png', '_orm.png', '_r.png', '_m.png', '_e.png', '.mat')    # what an earlier run or class may have left
 
@@ -412,17 +498,38 @@ def _rgba(path):
     return np.dstack([rgb, a]) if a is not None else rgb
 
 
-def export_plan(ex, entries, rows, classes, census, leads):
-    """Every redrawn texture of the export (world and liquid textures of TIERS): their resolved
-    rows, their originals' pixels and the plan of their copies, sets and heroes (groups.py)."""
-    res = {}
+def redrawn(kind, tier):
+    """Whether a texture is redrawn: a world or liquid texture of a redrawn tier, a skin of the
+    `skin` tier (9.6); the rest take 5.8's upscale."""
+    return (kind in ('world', 'liquid') and tier in TIERS and tier != 'skin') or (kind == 'skin' and tier == 'skin')
+
+
+def export_plan(ex, entries, rows, classes, census, leads, models=None):
+    """Every redrawn texture of the export (world and liquid textures of TIERS; with models, a
+    skins.Models, the skins of the `skin` tier too): their resolved rows, their originals' pixels
+    and the plan of their copies, sets and heroes (groups.py). A skin's texels outside its pieces
+    are holes in its pixels (no shared texels, no copy by them), its Atlas in plan.atlas."""
+    res, atlas = {}, {}
     for s, e in entries.items():
         if e.kind in ('world', 'liquid'):
             r = manifest.resolve(s, e.kind, rows, classes)
-            if r.tier in TIERS:
+            if r.tier in TIERS and r.tier != 'skin':
                 res[s] = r
+        elif e.kind == 'skin' and models is not None:
+            r = manifest.resolve(s, e.kind, rows, classes)
+            if r.tier == 'skin':
+                at = models.atlas(e)
+                if at is None:
+                    raise ValueError(f"{s}: its model is not in the game data's paks (--data)")
+                res[s], atlas[s] = r, at
     pix = {s: _rgba(os.path.join(ex, entries[s].file)) for s in res}
-    return res, pix, groups.Plan(sorted(res), res, pix, census, leads)
+    for s, at in atlas.items():
+        p = pix[s]
+        a = p[..., 3] if p.shape[-1] == 4 else np.full(p.shape[:2], 255, np.uint8)
+        pix[s] = np.dstack([p[..., :3], np.where(at.mask(1), a, 0).astype(np.uint8)])
+    plan = groups.Plan(sorted(res), res, pix, census, leads, model={s: at.geometry() for s, at in atlas.items()})
+    plan.atlas = atlas
+    return res, pix, plan
 
 
 class Redraw:
@@ -430,7 +537,7 @@ class Redraw:
     texture of the export (groups.py), draws in that order into work\\, then writes textures\\."""
 
     def __init__(self, export_dir, out_dir, classes, comfy, entries, rows, census, leads, palette,
-                 seed=9100, front=FRONT, restart_every=80, log=print, finishes=None):
+                 seed=9100, front=FRONT, restart_every=80, log=print, finishes=None, models=None):
         self.ex, self.classes, self.comfy = export_dir, classes, comfy
         self.entries, self.palette, self.seed, self.front, self.log = entries, palette, seed, front, log
         self.restart_every, self.edits, self.started, self.maps = restart_every, 0, False, None
@@ -441,7 +548,8 @@ class Redraw:
         if not census:
             # the census orders a set (the most area first: its seed) and picks a copy's source
             log("redraw: no census.csv: sets and copies ordered by name, their seeds differ from a run with it")
-        self.res, self.orig, self.plan = export_plan(export_dir, entries, rows, classes, census, leads)
+        self.res, self.orig, self.plan = export_plan(export_dir, entries, rows, classes, census, leads, models)
+        self.atlas = self.plan.atlas        # a skin's model (9.6)
         self.entries = dict(entries)        # and the wholes' (groups.py), not the caller's
         self.wholes = {}
         for name, pieces in sorted(self.plan.pieces.items()):
@@ -471,7 +579,11 @@ class Redraw:
         """The model image's size against a texture's: a whole is drawn as finely as its largest
         piece would be alone (the sundial at 2 MP; at 1 MP it came out softer), at most twice
         (WHOLE_SCALE: at 4 MP the model drew tibet5's hexagonal slab a third larger than Raven's
-        in all six seeds, at 2 MP on its outline)."""
+        in all six seeds, at 2 MP on its outline). A skin: about the pack's own size, 1 to SKIN_SCALE
+        times (9.6)."""
+        if stem in self.atlas:
+            _, ph, pw = self._geometry(stem)
+            return float(np.clip(16 * pw * ph / GEN_PIXELS, 1.0, SKIN_SCALE))
         if stem not in self.wholes:
             return 1.0
         e = self.entries[stem]
@@ -542,7 +654,7 @@ class Redraw:
 
     def _geometry(self, stem):
         e = self.entries[stem]
-        m = pipeline.margin_for(e.w, e.h)
+        m = SKIN_PAD if stem in self.atlas else pipeline.margin_for(e.w, e.h)
         ph, pw = e.h + 2 * m + (e.h + 2 * m) % 2, e.w + 2 * m + (e.w + 2 * m) % 2      # pipeline.pad(..., even=True)'s
         return m, ph, pw
 
@@ -596,7 +708,8 @@ class Redraw:
         key and time kept), the stages after it redone. A crop or a whole's piece is cut from its
         source's drawing (_cut); each is drawn once in a pack (memo: a whole for all its pieces)."""
         if stem not in self.memo:
-            self.memo[stem] = self._cut(stem, force, reuse) if self._part_of(stem) else self._draw(stem, force, reuse)
+            self.memo[stem] = (self._cut(stem, force, reuse) if self._part_of(stem) else
+                               self._draw_skin(stem, force, reuse) if stem in self.atlas else self._draw(stem, force, reuse))
         return self.memo[stem]
 
     def _draw(self, stem, force=False, reuse=False):
@@ -744,6 +857,174 @@ class Redraw:
         self._save()
         return info
 
+    def _draw_skin(self, stem, force=False, reuse=False):
+        """A skin (9.6; DECISIONS M90-): the atlas drawn as the world textures are, around its model.
+        The model's pieces (skins.Atlas) are the texels that count: the guards blur within them, the
+        light's fit and the materials' statistics read them only. A row's `mirror=+y` or `-y`
+        copies that side's paint onto its mirror pieces, on the original before the model sees it
+        and on the drawing after (the model doesn't keep the symmetry); `pieces=` gives pieces a
+        material over their ramps' (the archer's hood and his armour share Raven's ramps). Then
+        each seam's two sides are pulled together (skins.blend_seams: the albedo, the roughness, the
+        normal map by its tilts; the _orm made after), the glowing texels' `_e` written (`glow=`, GLOW by default; 0
+        none), and every texel outside the pieces given its nearest piece's (the gutter)."""
+        e, res, at = self.entries[stem], self.res[stem], self.atlas[stem]
+        p, tier = res.params, res.tier
+        keep = p.get('mirror')
+        if keep not in (None, '+y', '-y'):
+            raise ValueError(f"{stem}: mirror={keep}: a skin's is mirror=+y or mirror=-y (the side of the model whose paint both sides get)")
+        src = os.path.join(self.ex, e.file)
+        with open(src, 'rb') as f:
+            png = f.read()
+        rgb, alpha = pipeline.read_png(src)
+        h, w = rgb.shape[:2]
+        raven = rgb
+        if keep:
+            if len(self.plan.group[stem]) > 1:
+                raise ValueError(f"{stem}: mirror=: it shares texels with {', '.join(x for x in self.plan.group[stem] if x != stem)} (a set), which the mirrored side no longer would")
+            rgb = skins.original(at, rgb, alpha, keep)       # the corrected original: what the model sees and the stages compare with
+        isl1 = at.mask(1)
+        op1 = isl1 if alpha is None else isl1 & (alpha > 0)
+        isl_alpha = np.where(op1, 255, 0).astype(np.uint8)
+        m, ph, pw = self._geometry(stem)
+        gw, gh = gen_size(pw, ph, pixels=GEN_PIXELS * self._gen_scale(stem))
+        seed = self.seed_of(stem)
+        prompt = SKIN_PROMPTS.get(p.get('detail'), PROMPT_A['skin']).format(desc=self.description(stem), noun=p['noun'])
+        models = self.classes['models']
+        geo = at.geometry()
+        a_key = _key(png, {'prompt': prompt, 'gen': [self.classes['redraw'][k] for k in ('generator', 'text_encoder', 'vae')] + [GEN],
+                           'seed': seed, 'size': [gw, gh], 'upscaler': models['upscaler'], 'wrap': False, 'pad': m,
+                           'mirror': keep and [keep, geo, MIRROR_VERSION]})
+        idx, names, values = materials.texel_materials(rgb, isl_alpha, self.palette, res.regions, p, self.mtab)
+        idx, names, values = materials.piece_materials(idx, names, values, at.ids(1), p.get('pieces'), self.mtab, stem, len(at.islands))
+        special, share = skin_special(raven, op1, isl1, self.palette, p.get('eyes'), stem)
+        glow = float(p.get('glow', GLOW))
+        glowing = special is not None and glow > 0
+        stage_key = _key(b'', {'v': REDRAW_VERSION, 'skin': SKIN_VERSION, 'tier': tier, 'params': p, 'maps': [models['normal'], models['roughness']],
+                               'front': self.front, 'palette': self.palette is not None, 'materials': [names, values],
+                               'texels': hashlib.sha1(idx.tobytes()).hexdigest(), 'alpha': e.alpha, 'cavity': materials.CAVITY,
+                               'model': geo, 'glow': glow if glowing else 0})
+        want = list(MAPS) + (['_e.png'] if glowing else [])
+        old = self.state.get(stem, {})
+        have = all(os.path.exists(self._path('work', stem, s)) for s in want + ['_A.png'])
+        if not force and not reuse and have and old.get('a_key') == a_key and old.get('stage_key') == stage_key:
+            return dict(old, skipped=True)
+        # as it is around the pieces, the black too (9.6's spike: the gutter filled, the model drew
+        # kneeling figures into the angel statue's pieces and dark rims along them)
+        padded = pipeline.pad(pipeline.bleed(rgb, alpha, m), m, False, even=True)
+        assert padded.shape[:2] == (ph, pw)
+        apath = self._path('work', stem, '_A.png')
+        if os.path.exists(apath) and (reuse or (old.get('a_key') == a_key and not force)):
+            a_img = np.asarray(Image.open(apath).convert('RGB'))
+            seconds, a_key = old.get('seconds'), old.get('a_key', a_key)
+        else:
+            a_img, ta = self._edit(padded, prompt, seed, gw, gh)
+            self._write('work', stem, '_A.png', pipeline.png_bytes(a_img))
+            seconds = round(ta, 1)
+        k = 4
+        h4, w4, m4 = k * h, k * w, k * m
+        big = np.asarray(Image.fromarray(a_img).resize((pw * k, ph * k), Image.LANCZOS)).copy()
+        if keep:
+            big, _ = at.mirror(big, keep, k, m4, m4)
+        isl4 = at.mask(k)
+        a4 = pipeline.upscale_alpha(alpha, w4, h4, e.alpha) if alpha is not None else None
+        op4 = isl4 & (a4 > 0) if a4 is not None else isl4
+        inside = np.zeros(big.shape[:2], bool)
+        inside[m4:m4 + h4, m4:m4 + w4] = op4
+        # the original with its gutter and holes filled: what the guards compare with (no black
+        # blurred in: the imp's wings came out half as bright around their holes)
+        filled = skins.gutter(rgb, op1)
+        big = light_guard(pipeline.pad(filled, m, False, even=True), big, SKIN_GUARD, inside=inside)
+        lit = np.ascontiguousarray(big[m4:m4 + h4, m4:m4 + w4])
+        W = materials.weights(idx, len(values), k, False, guide=(lit.astype(np.float64) @ LUM) / 255.0)
+        info = {'a_key': a_key, 'stage_key': stage_key, 'tier': tier, 'class': res.cls, 'size': [w4, h4], 'gen_size': [gw, gh],
+                'seconds': seconds, 'seed': seed, 'hero': None, 'materials': [n for i, n in enumerate(names) if W[i].any()],
+                'mirror': keep, 'pieces': len(at.islands), 'seams': len(at.seams())}
+        r = max(4, min(h4, w4) // 12)
+        if self.maps is None:
+            self.maps = pipeline.Maps(os.path.join(self.comfy.home, 'models', 'pbrify'), models)
+        normal = pipeline.finish_normal(self.maps.run('normal', lit, False), True)     # PBRify's are DirectX (M38)
+        rough_raw = self.maps.run('roughness', lit, False)
+        c, info['light_dir_before'], info['light_all_before'] = shading_fit(lit, normal, r, op4, False)
+        a4m = np.where(op4, 255, 0).astype(np.uint8)
+        # the albedo: the drawing in Raven's tone (skins.drawn_albedo, M97); no contrast (the world's
+        # 1.5 deepened every recess) and no albedo_ratio over 1 but a metal's (M75)
+        info['drift_before'] = color_drift(filled, lit)
+        unlit, c = take_light_out(lit, normal, r, self.front, op4, False)
+        info['shade_fit'] = [round(float(v), 2) for v in c]
+        col, gw4 = skins.glow_layer(at, raven, special, k, keep) if special is not None else (None, None)
+        alb = skins.drawn_albedo(filled, unlit, k, op4, full=p.get('tone') != 'limited', glow=gw4)
+        flat = materials.skin_values(values)
+        target, whole = materials.targets(rgb, isl_alpha, idx, flat)
+        floor, _ = materials.targets(rgb, isl_alpha, idx, flat, plain=True)
+        alb, gains = materials.match(alb, a4m, W, flat, target, whole, contrast=False, floor=floor)
+        info['gains'] = [round(g, 3) for i, g in enumerate(gains) if W[i].any()]
+        info['target'] = whole
+        if special is not None:
+            if share <= SPECIAL_MAX:        # eyes, gems: as Raven drew them; larger: the drawing's shapes
+                m_ = np.clip(_smooth(gw4, k // 2, False) * 1.5, 0, 1)[..., None]
+                alb = np.clip(np.round(alb * (1 - m_) + col * m_), 0, 255).astype(np.uint8)
+            else:
+                alb = skins.drawn_glow(alb, unlit, col, gw4, k)
+            info['special_texels'] = int(special.sum())
+        info['layout'] = layout_kept(filled, alb, materials.ratio_map(rgb, idx, values), op1)
+        pieces = skins.piece_layout(rgb, alb, at.ids(1), k)
+        info['piece_layout_min'] = min(pieces.values()) if pieces else None
+        info['piece_layout_low'] = sorted(i for i, v in pieces.items() if v < skins.PIECE_LOW)
+        # the seams: each one's two sides pulled together where Raven's paint and the material go on
+        # across it (the albedo, the normal map, the roughness model's output), then the _orm from them
+        agree = {'orig': filled, 'mat': materials.fill_holes(idx, False)}
+        inner = max(skins.inner_step(alb, op4), 1e-9)
+        # (SEAM_PASSES times: where seams meet, at corners and along thin strips, one pass pulls a
+        # texel toward each seam's average and leaves a step; the passes converge)
+        rough_raw = rough_raw.astype(np.float64)
+        for i in range(SEAM_PASSES):
+            alb, s0, s1 = skins.blend_seams(alb, at, k, **agree)
+            normal, n0, n1 = skins.blend_seams(normal, at, k, normal=True, **agree)
+            rough_raw, _, _ = skins.blend_seams(rough_raw, at, k, **agree)
+            if i == 0:
+                info['seam_before'], info['normal_seam_before'] = s0 / inner, n0
+        info['seam'], info['normal_seam'] = s1 / inner, n1
+        # the brightness it reached, not the one wanted: a metal's gain stops before it clips, and a
+        # set's _rebalance made that shortfall up on the texels a skin drew itself (the red gem 4x)
+        info['target'] = float(((alb.astype(np.float64) / 255.0) ** pipeline.GAMMA @ pipeline.LUM)[op4].mean())
+        big4 = np.asarray(Image.fromarray(filled).resize((w4, h4), Image.BICUBIC))
+        info['seam_orig'] = skins.seam_steps(big4, at, k, **agree) / max(skins.inner_step(big4, isl4), 1e-9)
+        rough = materials.roughness(rough_raw, W, values, op4)
+        surf = materials.surface(alb, W, op4)
+        rough = 1.0 - surf * (1.0 - rough)
+        occ = materials.occlusion(normal, float(c[2]), surf)
+        orm = pipeline.make_orm(rough, materials.metallic(W, values), occ)
+        info['cavity_share'] = float((surf < 0.5)[op4].mean())
+        info['occlusion_mean'] = float(occ[op4].mean())
+        out = {'.png': skins.gutter(alb, isl4), '_n.png': skins.gutter(normal, isl4), '_orm.png': skins.gutter(orm, isl4)}
+        if glowing:
+            # the glowing texels' own color (Raven's, above), a soft edge
+            out['_e.png'] = skins.gutter(np.clip(np.round(alb * gw4[..., None]), 0, 255).astype(np.uint8), isl4)
+        if a4 is not None:
+            out['.png'] = np.dstack([out['.png'], a4])
+        for suf, im in out.items():
+            self._write('work', stem, suf, pipeline.png_bytes(im))
+        pm = dict(p)
+        present = [values[i] for i in range(len(values)) if W[i].any()]
+        if pm['metallic'] >= 0.5 and any(v['metallic'] < 0.5 for v in present):
+            pm['specular'] = self.classes['defaults']['specular']
+        if glowing:
+            pm['emissive'] = glow
+        mat = pipeline.mat_text(types.SimpleNamespace(params=pm, cls=res.cls, description=res.description))
+        info['mat'] = mat.replace('(story 5.8)', f'(story 9.6, {tier})') if mat else None
+        info.update({
+            'lum_ratio': pipeline.mean_linear_luminance(alb, a4m) / max(pipeline.mean_linear_luminance(rgb, isl_alpha), 1e-9),
+            'repeats': False,
+            'drift': color_drift(filled, alb),
+            'dark20_ratio': dark_fraction(alb, mask=op4) / max(dark_fraction(np.asarray(Image.fromarray(rgb).resize((w4, h4), Image.NEAREST)), mask=op4), 1e-6),
+            'files': want,
+        })
+        info = {k_: (round(v, 4) if isinstance(v, float) and k_ != 'target' else v) for k_, v in info.items()}
+        self.state[stem] = info
+        self._save()
+        at.forget()
+        return info
+
     def _cut(self, stem, force=False, reuse=False):
         """A crop's or a whole's piece's work\\ files: its region of its source's drawing (groups.py,
         M81), its .mat the source's; skipped where the source's drawing and the place are as before."""
@@ -787,7 +1068,8 @@ class Redraw:
         for s in draw:
             g = self.plan.group[s]
             j = g.index(s)
-            out_key[s] = _key(b'', {'v': FINISH_VERSION, 'from': [[self.state[t]['a_key'], self.state[t]['stage_key']] for t in g[:j + 1]]})
+            out_key[s] = _key(b'', {'v': FINISH_VERSION, 'from': [[self.state[t]['a_key'], self.state[t]['stage_key']] for t in g[:j + 1]],
+                                    **({'rebalance': SKIN_REBALANCE} if s in self.atlas else {})})
         # a set with a join (9.5): every member's files follow the joined texture's finished ones
         # (the joining member's rebalance reaches the members that take its texels)
         joined = lambda g: [(t, self.plan.join[t]) for t in g if t in self.plan.join]
@@ -816,7 +1098,8 @@ class Redraw:
                 continue
             js = dict(joined(g))
             targets = sorted({j for j, _ in js.values()})
-            files = [f for f in MAPS if all(f in self.state[t]['files'] for t in g + targets)]
+            files = [f for f in MAPS + ('_e.png',) if all(f in self.state[t]['files'] for t in g + targets)]
+            skin = any(t in self.atlas for t in g)
             if len(g) == 1 and not js:
                 for f in files:
                     self._copy(self._path('work', s, f), self._path('textures', s, f))
@@ -829,9 +1112,15 @@ class Redraw:
                 uni, factors = groups.unify(g, origs, ims, 4, groups.tiles(self.res, g),
                                             files.index('_n.png') if '_n.png' in files else None,
                                             (lambda j, own, comp: self._rebalance(g[j], own, comp)) if '.png' in files else None,
-                                            plan_joins(self.plan, g, self.orig, self.palette))
+                                            plan_joins(self.plan, g, self.orig, self.palette), holes=not skin)
                 for t in g:
                     self.state[t]['rebalance'] = round(factors.get(t, 1.0), 3)
+                    if t in self.atlas:
+                        # a skin's gutter from its pieces as they are now (9.6): the texels around
+                        # them are its own, but its pieces' edges may have changed
+                        isl = self.atlas[t].mask(4)
+                        uni[t] = [np.dstack([skins.gutter(im[..., :3], isl), im[..., 3:]]) if im.shape[-1] == 4 else skins.gutter(im, isl)
+                                  for im in uni[t]]
                 for t in g:
                     for f, im in zip(files, uni[t]):
                         if f == '.png' and im.shape[-1] == 4 and self.entries[t].alpha == 'coverage':
@@ -861,10 +1150,14 @@ class Redraw:
         at 0.66 of its target. own: its own texels' weight; comp: the albedo so far."""
         y = _lin(comp[..., :3]) @ LUM
         op = (comp[..., 3] > 0) if comp.shape[-1] == 4 else np.ones(y.shape, bool)
+        if t in self.atlas:         # a skin's target is its pieces' (9.6)
+            op = op & self.atlas[t].mask(4)
         mine = float((own * y)[op].mean())
         if mine <= 0:
             return 1.0
-        return float(np.clip(1.0 + (self.state[t]['target'] - float(y[op].mean())) / mine, 0.25, 4.0))
+        # a skin's own texels are one part of it (a gem in the setting it shares), not a light's pulse
+        lo, hi = SKIN_REBALANCE if t in self.atlas else (0.25, 4.0)
+        return float(np.clip(1.0 + (self.state[t]['target'] - float(y[op].mean())) / mine, lo, hi))
 
     def _finish_one(self, s, r, key):
         """The .mat (the source's: a copy has its label) and no file an earlier run made that this one doesn't."""

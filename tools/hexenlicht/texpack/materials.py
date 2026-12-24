@@ -21,7 +21,7 @@ CORE = 0.5          # a texel counts as its material's for the statistics where 
 SMALL = 0.02        # a material on fewer of the texels than this takes the texture's overall gain
 CAVITY = (0.05, 0.15)   # near black (roughness 1, occluded): the albedo's linear luminance against
                         # its material's median, from fully (below the first) to not at all (above)
-CAVITY_TIERS = ('reimagine', 'layout')  # a faithful picture's black is paint, not a gap
+CAVITY_TIERS = ('reimagine', 'layout', 'skin')  # a faithful picture's black is paint, not a gap (a skin's: mail, joints)
 NO_CLIP = 0.95      # a metal's brightest colour channel at most this (its 99th percentile; M75)
 
 
@@ -69,6 +69,37 @@ def texel_materials(rgb, alpha, palette, regions, params, tab):
             idx[(pi >= 0) & (pi < labels.BLACK)] = black
     if alpha is not None:
         idx[alpha == 0] = -1
+    return idx, names, values
+
+
+def skin_values(values):
+    """A skin's materials' values: Raven's brightness (albedo_ratio 1), a metal's kept (M75, M97)."""
+    return [v if v.get('reflectance', 0.0) > 0 else dict(v, albedo_ratio=1.0) for v in values]
+
+
+def piece_materials(idx, names, values, ids, pieces, tab, stem='', count=None):
+    """A skin's `pieces=` (9.6): the pieces of its atlas named by number (skins.Atlas.ids, the
+    numbers on its card), each with a material over what its ramps gave (the archer's black hood is
+    painted in the ramps of his steel armour, so it came out bright steel). pieces: ((islands,
+    material), ...); count: how many the atlas has (some cover no texel). Returns idx, names and values as texel_materials'."""
+    if not pieces:
+        return idx, names, values
+    idx, names, values = idx.copy(), list(names), list(values)
+    n = int(ids.max()) + 1 if count is None else count
+    seen = set(np.unique(ids).tolist())
+    for isl, mat in pieces:
+        bad = [i for i in isl if i >= n]
+        if bad:
+            raise ValueError(f"{stem}: pieces=: no piece {bad[0]} (its model's atlas has {n}, 0 to {n - 1})")
+        empty = [i for i in isl if i not in seen]
+        if empty:
+            raise ValueError(f"{stem}: pieces=: piece {empty[0]} covers no texel")
+        if mat not in tab:
+            raise ValueError(f"{stem}: pieces=: material '{mat}' is not in classes.toml's [materials]")
+        if mat not in names:
+            names.append(mat)
+            values.append(tab[mat])
+        idx[np.isin(ids, list(isl)) & (idx >= 0)] = names.index(mat)
     return idx, names, values
 
 

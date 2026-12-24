@@ -1,0 +1,331 @@
+<!doctype html>
+<!--
+  skinview.html -- story 9.6's turntable: a model's skin as Raven painted it beside a pack's redraw
+
+  A template: `texpack.py turntable` writes it into a folder with the models' poses and
+  triangles (data/), the original skins (orig/) and a link to the pack's textures (pack/), all
+  derived from Raven's data: that folder stays on the owner's machine, outside the repository,
+  and is never published (PLAN section 4). Served from that folder on localhost (WebGL can't
+  read images from file://).
+
+  Left: the original skin, lit as a plain diffuse surface. Right: the pack's albedo with its
+  normal map, roughness and metallic (_orm's G and B), its .mat's specular and its glow (_e),
+  shaded as a metal or a dielectric (GGX), the normal map's green up (OpenGL's, as the game's
+  files), the tangent frame from each triangle's dP/du and dP/dv as the engine's. A key light
+  circles the model; the frames blend as r_lerpmodels does. Not the path tracer: no shadows, no
+  bounce light, the occlusion map (_orm's R) unused, as in the game until 9.7.
+
+  Copyright (C) 2026  Hexenlicht contributors
+
+  This program is free software; you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation; either version 2 of the License, or (at
+  your option) any later version.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skin turntable</title>
+<style>
+:root {
+	--bg: #16181c; --panel: #1f2228; --text: #e6e6e6; --muted: #9aa0a8; --accent: #e0a040; --border: #33373f;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; }
+header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border); }
+header label { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); }
+select, button, input { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 3px 6px; }
+button { cursor: pointer; }
+button:hover { border-color: var(--accent); }
+#views { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; flex: 1; min-height: 300px; }
+@media (max-width: 800px) { body { height: auto; } #views { grid-template-columns: 1fr; } .view { height: 60vw; } }
+.view { position: relative; background: #0d0e10; }
+.view canvas { width: 100%; height: 100%; display: block; cursor: grab; }
+.view .label { position: absolute; top: 8px; left: 10px; color: var(--muted); }
+.view .label b { color: var(--text); font-weight: 600; }
+#info { padding: 6px 16px; color: var(--muted); font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<header>
+	<label>Model <select id="model"></select></label>
+	<label>Skin <select id="skin"></select></label>
+	<label>Sequence <select id="seq"></select></label>
+	<button id="play">Pause</button>
+	<button id="prev" title="Previous frame (left arrow)">&#9664;</button>
+	<button id="next" title="Next frame (right arrow)">&#9654;</button>
+	<label>Speed <select id="speed"><option>1</option><option selected>0.5</option><option>0.25</option><option>0</option></select></label>
+	<label><input type="checkbox" id="orbit" checked> Light circles</label>
+	<label>Exposure <input type="range" id="expo" min="-3" max="3" step="0.1" value="0"></label>
+	<label><input type="checkbox" id="nmap" checked> Normal map</label>
+	<label><input type="checkbox" id="glow" checked> Glow</label>
+	<label><input type="checkbox" id="nearest" checked> Original's texels</label>
+</header>
+<div id="views">
+	<div class="view"><canvas id="c0"></canvas><div class="label"><b>Original</b>: Raven's skin, diffuse</div></div>
+	<div class="view"><canvas id="c1"></canvas><div class="label"><b>Pack</b>: <span id="packinfo"></span></div></div>
+</div>
+<div id="info"></div>
+<script>
+"use strict";
+const ui = id => document.getElementById(id);
+function b64(s) { const b = atob(s), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
+const f32 = s => new Float32Array(b64(s).buffer), u16 = s => new Uint16Array(b64(s).buffer);
+const EMISSION = 32;		/* r_emissive_scale: an _e color of 1 at emissive 1 emits this */
+
+/* ---------- WebGL ---------- */
+const VS = `#version 300 es
+in vec3 pos; in vec3 nrm; in vec2 uv; in vec3 tu; in vec3 tv;
+uniform mat4 mvp;
+out vec3 vp; out vec3 vn; out vec2 vuv; out vec3 vtu; out vec3 vtv;
+void main() { vp = pos; vn = nrm; vuv = uv; vtu = tu; vtv = tv; gl_Position = mvp * vec4(pos, 1.0); }`;
+const FS = `#version 300 es
+precision highp float;
+in vec3 vp; in vec3 vn; in vec2 vuv; in vec3 vtu; in vec3 vtv;
+uniform sampler2D albedo, nmap, orm, emap;
+uniform int orig, hasN, hasOrm, hasE, useN, useE;
+uniform vec3 eye, ldir;
+uniform float spec, emis, expo;
+out vec4 color;
+const float PI = 3.14159265;
+vec3 light(vec3 n, vec3 v, vec3 l, vec3 rad, vec3 diff, vec3 f0, float rough) {
+	float nl = max(dot(n, l), 0.0);
+	if (nl <= 0.0) return vec3(0.0);
+	vec3 h = normalize(l + v);
+	float nh = max(dot(n, h), 0.0), nv = max(dot(n, v), 1e-4), a = max(rough * rough, 1e-3), a2 = a * a;
+	float d = a2 / (PI * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
+	float k = pow(rough + 1.0, 2.0) / 8.0;
+	float g = nv / (nv * (1.0 - k) + k) * nl / (nl * (1.0 - k) + k);
+	vec3 f = f0 + (1.0 - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
+	return (diff + d * g * f / (4.0 * nv * nl)) * rad * nl;
+}
+void main() {
+	vec4 a = texture(albedo, vuv);
+	if (a.a < 0.5) discard;
+	vec3 v = normalize(eye - vp), n = normalize(vn);
+	if (dot(n, v) < 0.0) n = -n;	/* two-sided, as the path tracer's primary rays */
+	float rough = 1.0, metal = 0.0;
+	if (orig == 0) {
+		if (hasN == 1 && useN == 1) {
+			vec3 t = normalize(vtu - n * dot(n, vtu)), b = vtv - n * dot(n, vtv) - t * dot(t, vtv);
+			b = length(b) > 1e-6 ? normalize(b) : cross(n, t);
+			vec3 m = texture(nmap, vuv).xyz * 2.0 - 1.0;
+			n = normalize(t * m.x - b * m.y + n * m.z);		/* green up: against dP/dv, which runs down the image */
+		}
+		if (hasOrm == 1) { vec3 o = texture(orm, vuv).rgb; rough = o.g; metal = o.b; }
+	}
+	vec3 diff = a.rgb * (1.0 - metal) / PI;
+	vec3 f0 = orig == 1 ? vec3(0.0) : mix(vec3(0.04 * spec), a.rgb, metal);
+	vec3 c = light(n, v, ldir, vec3(3.0), diff, f0, rough) + light(n, v, v, vec3(0.5), diff, f0, rough);
+	c += a.rgb * mix(vec3(0.06), vec3(0.12), metal);		/* a dim surround */
+	if (orig == 0 && hasE == 1 && useE == 1) c += texture(emap, vuv).rgb * emis * ${EMISSION}.0;	/* lava's units, the key light 3 */
+	c *= expo;
+	c = c / (1.0 + c);
+	color = vec4(pow(c, vec3(1.0 / 2.2)), 1.0);
+}`;
+
+function makeView(canvas) {
+	const gl = canvas.getContext("webgl2", { antialias: true });
+	const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw gl.getShaderInfoLog(s); return s; };
+	const prog = gl.createProgram();
+	gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog);
+	const buf = {}, size = { pos: 3, nrm: 3, uv: 2, tu: 3, tv: 3 };
+	for (const name in size) {
+		buf[name] = gl.createBuffer();
+		const loc = gl.getAttribLocation(prog, name);
+		gl.bindBuffer(gl.ARRAY_BUFFER, buf[name]); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size[name], gl.FLOAT, false, 0, 0);
+	}
+	gl.enable(gl.DEPTH_TEST);
+	return { gl, prog, buf, canvas, tex: {}, uvFor: null };
+}
+const views = [makeView(ui("c0")), makeView(ui("c1"))];
+
+/* a texture of a view: albedo and glow are colors (sRGB), normal and _orm data */
+function texture(view, url, srgb, nearest) {
+	const key = url + srgb + nearest;
+	if (view.tex[key]) return view.tex[key];
+	const gl = view.gl, t = gl.createTexture(), entry = { t, ready: false };
+	view.tex[key] = entry;
+	const img = new Image();
+	img.onload = () => {
+		gl.bindTexture(gl.TEXTURE_2D, t);
+		gl.texImage2D(gl.TEXTURE_2D, 0, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img);
+		gl.generateMipmap(gl.TEXTURE_2D);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, nearest ? gl.NEAREST : gl.LINEAR_MIPMAP_LINEAR);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, nearest ? gl.NEAREST : gl.LINEAR);
+		for (const w of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, w, gl.CLAMP_TO_EDGE);
+		entry.ready = true;
+	};
+	img.src = url;
+	return entry;
+}
+
+/* ---------- maths ---------- */
+function mat4mul(a, b) { const o = new Float32Array(16); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + j] * b[i * 4 + k]; o[i * 4 + j] = s; } return o; }
+function perspective(fov, aspect, near, far) { const f = 1 / Math.tan(fov / 2), o = new Float32Array(16); o[0] = f / aspect; o[5] = f; o[10] = (far + near) / (near - far); o[11] = -1; o[14] = 2 * far * near / (near - far); return o; }
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+function lookAt(e, c, up) {
+	const z = norm(sub(e, c)), x = norm(cross(up, z)), y = cross(z, x);
+	return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, e), -dot(y, e), -dot(z, e), 1]);
+}
+
+/* ---------- the model ---------- */
+let index = [], model = null, skin = null, seq = null, time = 0, playing = true, lightAngle = 0;
+let center = [0, 0, 0], radius = 50;
+const cam = { yaw: 0.4, pitch: 0.2, dist: 150 };
+
+/* a pose's positions, its smooth normals (welded where vertices share a place in every pose, as
+ * r_smoothseams) and per triangle corner the tangent frame (dP/du, dP/dv) */
+function pose(m, p) {
+	if (m.cache.has(p)) return m.cache.get(p);
+	const nv = m.verts, P = m.pos.subarray(p * nv * 3, (p + 1) * nv * 3), nt = m.tris.length / 3;
+	const N = new Float64Array(nv * 3), TU = new Float32Array(nt * 9), TV = new Float32Array(nt * 9);
+	for (let t = 0; t < nt; t++) {
+		const i = [m.tris[t * 3], m.tris[t * 3 + 1], m.tris[t * 3 + 2]];
+		const q = i.map(v => [P[v * 3], P[v * 3 + 1], P[v * 3 + 2]]);
+		const e1 = sub(q[1], q[0]), e2 = sub(q[2], q[0]), c = cross(e1, e2);
+		for (const v of i) { const r = m.rep[v] * 3; N[r] += c[0]; N[r + 1] += c[1]; N[r + 2] += c[2]; }
+		const u = m.uv, d1 = [u[t * 6 + 2] - u[t * 6], u[t * 6 + 3] - u[t * 6 + 1]], d2 = [u[t * 6 + 4] - u[t * 6], u[t * 6 + 5] - u[t * 6 + 1]];
+		const det = d1[0] * d2[1] - d2[0] * d1[1] || 1e-9;
+		const tu = [0, 1, 2].map(k => (e1[k] * d2[1] - e2[k] * d1[1]) / det), tv = [0, 1, 2].map(k => (e2[k] * d1[0] - e1[k] * d2[0]) / det);
+		for (let k = 0; k < 3; k++) for (let a = 0; a < 3; a++) { TU[t * 9 + k * 3 + a] = tu[a]; TV[t * 9 + k * 3 + a] = tv[a]; }
+	}
+	const out = new Float32Array(nv * 3);
+	for (let v = 0; v < nv; v++) { const r = m.rep[v] * 3, l = Math.hypot(N[r], N[r + 1], N[r + 2]) || 1; for (let a = 0; a < 3; a++) out[v * 3 + a] = N[r + a] / l; }
+	const res = { P, N: out, TU, TV };
+	m.cache.set(p, res);
+	return res;
+}
+
+async function pickModel(i) {
+	const e = index[i];
+	if (!e.loaded) {
+		const j = await (await fetch(e.file)).json();
+		Object.assign(e, { verts: j.verts, pos: f32(j.pos), rep: u16(j.rep), tris: u16(j.tris), uv: f32(j.uv), seqs: j.seqs, cache: new Map(), loaded: true });
+	}
+	model = e;
+	ui("skin").innerHTML = "";
+	for (const [k, s] of model.skins.entries()) ui("skin").add(new Option(s.stem.replace(/^models\//, ""), k));
+	ui("seq").innerHTML = "";
+	for (const [k, s] of model.seqs.entries()) ui("seq").add(new Option(`${s.name} (${s.count})`, k));
+	pickSkin(0);
+	pickSeq(0);
+}
+function pickSkin(k) {
+	skin = model.skins[k];
+	ui("skin").value = k;
+	const m = skin.mat || "";
+	skin.spec = /specular\s+([\d.]+)/.test(m) ? +RegExp.$1 : 1;
+	skin.emis = /emissive\s+([\d.]+)/.test(m) ? +RegExp.$1 : 0;
+	ui("packinfo").textContent = skin.pack ? `${skin.has.join(", ")}; specular ${skin.spec}` + (skin.emis ? `, glow ${skin.emis}` : "") : "not in the pack";
+}
+function pickSeq(k) {
+	seq = model.seqs[k]; time = 0;
+	ui("seq").value = k;
+	const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9], n = model.verts * 3;
+	for (let i = seq.start * n; i < (seq.start + seq.count) * n; i++) { const a = i % 3; lo[a] = Math.min(lo[a], model.pos[i]); hi[a] = Math.max(hi[a], model.pos[i]); }
+	center = lo.map((l, a) => (l + hi[a]) / 2);
+	radius = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2 || 10;
+	cam.dist = radius * 2.6;
+}
+
+ui("model").onchange = () => pickModel(+ui("model").value);
+ui("skin").onchange = () => pickSkin(+ui("skin").value);
+ui("seq").onchange = () => pickSeq(+ui("seq").value);
+ui("play").onclick = () => { playing = !playing; ui("play").textContent = playing ? "Pause" : "Play"; };
+const step = d => { playing = false; ui("play").textContent = "Play"; time = Math.floor(time) + d; };
+ui("prev").onclick = () => step(-1); ui("next").onclick = () => step(1);
+addEventListener("keydown", e => { if (e.key === "ArrowLeft") step(-1); else if (e.key === "ArrowRight") step(1); else if (e.key === " ") { ui("play").click(); e.preventDefault(); } });
+for (const v of views) {
+	let drag = null;
+	v.canvas.onpointerdown = e => { drag = [e.clientX, e.clientY]; v.canvas.setPointerCapture(e.pointerId); };
+	v.canvas.onpointermove = e => { if (!drag) return; cam.yaw -= (e.clientX - drag[0]) * 0.008; cam.pitch = Math.max(-1.5, Math.min(1.5, cam.pitch + (e.clientY - drag[1]) * 0.008)); drag = [e.clientX, e.clientY]; };
+	v.canvas.onpointerup = () => drag = null;
+	v.canvas.onwheel = e => { cam.dist *= Math.exp(e.deltaY * 0.001); e.preventDefault(); };
+}
+
+function framePoses() {
+	const n = seq.count;
+	let i = Math.floor(time), f = time - i;
+	i = ((i % n) + n) % n;
+	return [seq.start + i, seq.start + (i + 1) % n, f];
+}
+
+function draw(view, isOrig, a, b, f) {
+	const { gl, prog, buf, canvas } = view, m = model;
+	const w = Math.round(canvas.clientWidth * devicePixelRatio), h = Math.round(canvas.clientHeight * devicePixelRatio);
+	if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+	gl.viewport(0, 0, w, h);
+	gl.clearColor(0.05, 0.055, 0.065, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+	const pa = pose(m, a), pb = pose(m, b), nt = m.tris.length / 3;
+	const P = new Float32Array(nt * 9), N = new Float32Array(nt * 9), TU = new Float32Array(nt * 9), TV = new Float32Array(nt * 9);
+	for (let t = 0; t < nt; t++)
+		for (let k = 0; k < 3; k++) {
+			const v = m.tris[t * 3 + k] * 3, o = (t * 3 + k) * 3;
+			let n = [0, 1, 2].map(c => pa.N[v + c] + (pb.N[v + c] - pa.N[v + c]) * f);
+			n = norm(n);
+			for (let c = 0; c < 3; c++) {
+				P[o + c] = pa.P[v + c] + (pb.P[v + c] - pa.P[v + c]) * f;
+				N[o + c] = n[c];
+				TU[o + c] = pa.TU[o + c] + (pb.TU[o + c] - pa.TU[o + c]) * f;
+				TV[o + c] = pa.TV[o + c] + (pb.TV[o + c] - pa.TV[o + c]) * f;
+			}
+		}
+	if (view.uvFor !== m) { gl.bindBuffer(gl.ARRAY_BUFFER, buf.uv); gl.bufferData(gl.ARRAY_BUFFER, m.uv, gl.STATIC_DRAW); view.uvFor = m; }
+	for (const [name, data] of [["pos", P], ["nrm", N], ["tu", TU], ["tv", TV]]) { gl.bindBuffer(gl.ARRAY_BUFFER, buf[name]); gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW); }
+	const eye = [center[0] + cam.dist * Math.cos(cam.pitch) * Math.cos(cam.yaw), center[1] + cam.dist * Math.cos(cam.pitch) * Math.sin(cam.yaw), center[2] + cam.dist * Math.sin(cam.pitch)];
+	const mvp = mat4mul(perspective(0.8, w / h, radius * 0.05, radius * 20), lookAt(eye, center, [0, 0, 1]));
+	gl.useProgram(prog);
+	const U = name => gl.getUniformLocation(prog, name);
+	gl.uniformMatrix4fv(U("mvp"), false, mvp);
+	gl.uniform3fv(U("eye"), eye);
+	gl.uniform3fv(U("ldir"), norm([Math.cos(lightAngle), Math.sin(lightAngle), 0.7]));
+	gl.uniform1f(U("expo"), Math.pow(2, +ui("expo").value));
+	gl.uniform1i(U("orig"), isOrig ? 1 : 0);
+	gl.uniform1i(U("useN"), ui("nmap").checked ? 1 : 0);
+	gl.uniform1i(U("useE"), ui("glow").checked ? 1 : 0);
+	gl.uniform1f(U("spec"), skin.spec || 0);
+	gl.uniform1f(U("emis"), skin.emis || 0);
+	const maps = isOrig ? [["albedo", skin.orig, true, ui("nearest").checked]] :
+		[["albedo", skin.pack + ".png", true, false], ["nmap", skin.has.includes("_n") ? skin.pack + "_n.png" : null, false, false],
+		 ["orm", skin.has.includes("_orm") ? skin.pack + "_orm.png" : null, false, false], ["emap", skin.has.includes("_e") ? skin.pack + "_e.png" : null, true, false]];
+	if (!isOrig && !skin.pack) return;
+	const flags = { nmap: "hasN", orm: "hasOrm", emap: "hasE" };
+	for (const [unit, [name, url, srgb, nearest]] of maps.entries()) {
+		const t = url ? texture(view, url, srgb, nearest) : null;
+		if (url && !t.ready) return;
+		gl.activeTexture(gl.TEXTURE0 + unit);
+		gl.bindTexture(gl.TEXTURE_2D, t ? t.t : null);
+		gl.uniform1i(U(name), unit);
+		if (flags[name]) gl.uniform1i(U(flags[name]), t ? 1 : 0);
+	}
+	for (const [name, flag] of Object.entries(flags)) if (!maps.some(x => x[0] === name && x[1])) gl.uniform1i(U(flag), 0);
+	gl.drawArrays(gl.TRIANGLES, 0, nt * 3);
+}
+
+let last = performance.now();
+function frame(now) {
+	const dt = (now - last) / 1000; last = now;
+	if (model && seq) {
+		if (playing) time += dt * 10 * +ui("speed").value;
+		if (ui("orbit").checked) lightAngle += dt * 0.8;
+		let [a, b, f] = framePoses();
+		draw(views[0], true, a, b, f);
+		draw(views[1], false, a, b, f);
+		ui("info").textContent = `${model.name}: ${model.verts} vertices, ${model.tris.length / 3} triangles; ${seq.name} frame ${a - seq.start + 1}/${seq.count}` +
+			` — drag to orbit, wheel to zoom, arrows step, space pauses`;
+	}
+	requestAnimationFrame(frame);
+}
+fetch("data/index.json").then(r => r.json()).then(j => {
+	index = j;
+	for (const [i, m] of index.entries()) ui("model").add(new Option(m.name.replace(/^models\//, ""), i));
+	pickModel(0);
+	requestAnimationFrame(frame);
+});
+</script>
+</body>
+</html>
