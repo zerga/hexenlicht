@@ -326,13 +326,13 @@ def masked_smooth(y, mask, r, smooth):
 
 
 TONE_SCALE = 8.0        # the drawing's colour and brightness brought to Raven's averaged over this many of his texels
-TONE_GAIN = (0.5, 2.0)  # that correction's range per channel
+TONE_GAIN = (0.5, 2.0)  # that correction's range per channel with `tone=limited` (GLOW_GAIN without)
 GLOSS_SCALE = 2.0       # a highlight: brighter than the drawing's own surroundings over this many of Raven's texels
 GLOSS_UP = 1.35         # by at most this much (a soft knee): FLUX paints gloss into its drawings
 
 
 GLOW_SCALE = 3.0        # the same for a skin's glowing texels, averaged among themselves
-GLOW_GAIN = (0.0, 4.0)
+GLOW_GAIN = (0.0, 4.0)  # the gain's range per channel there, and for every skin's colour but `tone=limited`'s
 
 
 def glow_layer(atlas, rgb, special, k, keep=None):
@@ -376,13 +376,13 @@ def drawn_glow(alb, drawn, col, w, k):
 def drawn_albedo(orig, drawn, k, mask, scale=None, up=None, full=False, glow=None):
     """A skin's albedo (9.6, the owner's playtests): the drawing itself, its colour and brightness
     pulled to Raven's only as averaged over `scale` of his texels (TONE_SCALE; a smooth gain per
-    channel within TONE_GAIN: FLUX's new colours, the moss on the angel, go; its detail and form
+    channel within GLOW_GAIN: FLUX's new colours, the moss on the angel, go; its detail and form
     stay), its highlights through a soft knee to `up` (GLOSS_UP) over its surroundings (the first
     run's barrel and statues read wet and metallic). Taking Raven's colour texel by texel instead
     brought back his palette's dither and his blur. orig: the original (1x, the gutter filled),
-    drawn: the drawing at k times with its light taken out, mask: its pieces (k), full: the row's
-    `tone=full`, glow: glow_layer's weight: those texels are left out of the averages (the mana's
-    runes tinted the stone around them)."""
+    drawn: the drawing at k times with its light taken out, mask: its pieces (k), full: within
+    GLOW_GAIN, not TONE_GAIN (a row's `tone=limited`), glow: glow_layer's weight: those texels
+    are left out of the averages (the mana's runes tinted the stone around them)."""
     from scipy import ndimage
     from PIL import Image
     scale = TONE_SCALE if scale is None else scale

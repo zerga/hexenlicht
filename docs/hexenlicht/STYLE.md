@@ -254,8 +254,8 @@ doesn't use.
 - **pieces** (9.6, M92): a row's `pieces=` gives whole pieces of the atlas (the numbers on
   `cards --pieces`) a material where Raven painted them in another material's ramps (the
   archer's black hood in his armour's steel greys); `mirror=+y|-y` (M94) evens a lopsided
-  model, `glow=` (M95) the strength of its glowing texels; `detail=hard;tone=full` (M97) for a
-  skin of polished stone or crystal in pure colours (the mana); `detail=flat;tone=full` (M98)
+  model, `glow=` (M95) the strength of its glowing texels; `detail=hard` (M97) for a
+  skin of polished stone or crystal in pure colours (the mana); `detail=flat` (M98)
   for a sheet without black around its pieces (an ice shard, a snow pile) or whose thing the
   redraw would draw instead (a chair, a catapult): its description names materials only
   ("dark red-brown oak planks, iron straps"), never the thing.

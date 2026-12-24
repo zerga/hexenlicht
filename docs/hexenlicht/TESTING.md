@@ -697,7 +697,7 @@ The skins through the redraw (`tools/hexenlicht/texpack`: `skins.py`, `redraw.py
 
 1. **The pure functions:** `selftest.py` adds the pieces, seams, mirror pieces and gutter of a
    small model (a mirrored texel stays a palette colour, a glow on one side comes out alike on
-   both), the skin's albedo (`tone=full`, a rune in Raven's colour), the manifest's skin keys and
+   both), the skin's albedo (its tone with and without limits, a rune in Raven's colour), the manifest's skin keys and
    what they refuse, and a skin through the driver with a stand-in for the model: its maps and
    glow, light and brightness unaffected by its holes, `verify` passing it and failing a damaged
    gutter, glow or `.mat`. No GPU, no models.

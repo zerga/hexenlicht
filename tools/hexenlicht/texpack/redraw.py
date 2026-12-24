@@ -473,7 +473,7 @@ def dark_fraction(rgb, q=0.2, mask=None):
 REDRAW_VERSION = '9.5.2'    # bump when a stage's output changes: a run then redoes what an older one made
 FINISH_VERSION = '9.5.4'    # bump when the last step's changes (unify): a run then rewrites textures only
 MIRROR_VERSION = 2          # skins.Atlas.mirror's: a change draws the skins with `mirror=` again
-SKIN_VERSION = '9.6.9'      # bump when a skin's own stages change (_draw_skin): the world's stay as they are
+SKIN_VERSION = '9.6.10'     # bump when a skin's own stages change (_draw_skin): the world's stay as they are
 
 SPECIAL_MAX = 0.05          # a texture mostly in the special row (rtex465, the water) is redrawn, not kept
 SKIN_SPECIAL_MAX = 0.3      # a skin's limit: the mana's runes are 5-8 % of it, the Purifier's glow 23 %
@@ -952,7 +952,7 @@ class Redraw:
         unlit, c = take_light_out(lit, normal, r, self.front, op4, False)
         info['shade_fit'] = [round(float(v), 2) for v in c]
         col, gw4 = skins.glow_layer(at, raven, special, k, keep) if special is not None else (None, None)
-        alb = skins.drawn_albedo(filled, unlit, k, op4, full=p.get('tone') == 'full', glow=gw4)
+        alb = skins.drawn_albedo(filled, unlit, k, op4, full=p.get('tone') != 'limited', glow=gw4)
         flat = materials.skin_values(values)
         target, whole = materials.targets(rgb, isl_alpha, idx, flat)
         floor, _ = materials.targets(rgb, isl_alpha, idx, flat, plain=True)

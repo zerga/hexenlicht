@@ -207,10 +207,10 @@ def resolve(stem, kind, rows, classes):
                 raise ValueError(f"{stem}: glow={v}: at least 0")
             continue
         # a skin of polished stone or crystal (the mana, 9.6): `detail=hard`: the prompt without its
-        # leather, cloth and hide; `tone=full`: Raven's colours without TONE_GAIN's limits;
+        # leather, cloth and hide; `tone=limited`: Raven's colours only within TONE_GAIN's limits (0.5-2; the default 0-4);
         # `detail=flat`: the prompt for a sheet the model takes for a picture of the object
         if k in ('detail', 'tone'):
-            want = {'detail': ('hard', 'flat'), 'tone': ('full',)}[k]
+            want = {'detail': ('hard', 'flat'), 'tone': ('limited',)}[k]
             if kind != 'skin' or v not in want:
                 raise ValueError(f"{stem}: {k}={v}: only {k}={f' or {k}='.join(want)}, on a skin")
             params[k] = v

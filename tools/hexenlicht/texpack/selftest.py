@@ -1455,7 +1455,7 @@ red = np.zeros((32, 32, 3), np.uint8)
 red[...] = (90, 0, 0)
 grey = np.full((128, 128, 3), 80, np.uint8)
 lim, ful = SK.drawn_albedo(red, grey, 4, ones), SK.drawn_albedo(red, grey, 4, ones, full=True)
-check('skins: drawn_albedo keeps to TONE_GAIN, tone=full gives Raven\'s red', lim[64, 64, 1] > 40 and ful[64, 64, 1] < 5 and abs(int(ful[64, 64, 0]) - 90) <= 3,
+check('skins: drawn_albedo keeps to TONE_GAIN, without the limits gives Raven\'s red', lim[64, 64, 1] > 40 and ful[64, 64, 1] < 5 and abs(int(ful[64, 64, 0]) - 90) <= 3,
       f'{lim[64, 64]} {ful[64, 64]}')
 rune, rsp = np.full((32, 32, 3), 40, np.uint8), np.zeros((32, 32), bool)
 rsp[12:20, 14:18] = True
@@ -1491,10 +1491,10 @@ check('skin_special: eyes= takes the named colours in the named box, none found 
 # the manifest's skin keys
 srow = lambda o: [{'pattern': 'models/x.mdl_0', 'purpose': 'creature', 'tier': 'skin', 'class': 'skin', 'family': '', 'regions': '*=hide',  # noqa: E731
                    'description': 'a beast', 'overrides': o, 'source': 'claude'}]
-rs = M.resolve('models/x.mdl_0', 'skin', srow('mirror=-y;pieces=1,2:cloth|3:bone;glow=0.2;detail=hard;tone=full;eyes=1,2,3,4:127,137|5,6,7,8:127'), classes)
+rs = M.resolve('models/x.mdl_0', 'skin', srow('mirror=-y;pieces=1,2:cloth|3:bone;glow=0.2;detail=hard;tone=limited;eyes=1,2,3,4:127,137|5,6,7,8:127'), classes)
 bad = []
 for o, kind in (('mirror=x', 'skin'), ('mirror=-y', 'world'), ('pieces=1:cloth', 'world'), ('pieces=a:cloth', 'skin'), ('glow=-1', 'skin'),
-                ('detail=soft', 'skin'), ('tone=full', 'world'), ('detail=flat', 'world'), ('eyes=1,2,3,4:127', 'world'), ('eyes=1,2,3,4:256', 'skin'), ('eyes=1:127', 'skin')):
+                ('detail=soft', 'skin'), ('tone=limited', 'world'), ('tone=full', 'skin'), ('detail=flat', 'world'), ('eyes=1,2,3,4:127', 'world'), ('eyes=1,2,3,4:256', 'skin'), ('eyes=1:127', 'skin')):
     try:
         M.resolve('models/x.mdl_0', kind, srow(o), classes)
         bad.append(o)
@@ -1502,7 +1502,7 @@ for o, kind in (('mirror=x', 'skin'), ('mirror=-y', 'world'), ('pieces=1:cloth',
         pass
 check('manifest: a skin\'s mirror=+y/-y, pieces=, glow=, detail=, tone= and eyes=, the wrong ones refused',
       rs.params['mirror'] == '-y' and rs.params['pieces'] == (((1, 2), 'cloth'), ((3,), 'bone')) and rs.params['glow'] == 0.2
-      and rs.params['detail'] == 'hard' and rs.params['tone'] == 'full'
+      and rs.params['detail'] == 'hard' and rs.params['tone'] == 'limited'
       and rs.params['eyes'] == (((1, 2, 3, 4), (127, 137)), ((5, 6, 7, 8), (127,))) and not bad, str(bad))
 mt = MT2.table(classes)
 ix, nmz, vz = MT2.piece_materials(np.zeros((16, 32), np.int32), ['(class)'], [MT2.class_values(rs.params)], at.ids(1), ((tuple([at.island_of[1]]), 'cloth'),), mt)
@@ -1587,6 +1587,18 @@ with tempfile.TemporaryDirectory() as tmp:
     check('verify: a skin\'s damaged gutter, glow and .mat fail', not silent, str(silent))
     _, _, (made_s2) = (None, None, rd_s.run(['models/fold.mdl_0']))
     check('redraw run: a skin\'s second run makes nothing', made_s2[0] == 0 and made_s2[2] == 0, str(made_s2))
+    # the colour's gain: full without a `tone`, TONE_GAIN with `tone=limited`
+    fulls, da_ = [], SK.drawn_albedo
+    SK.drawn_albedo = lambda *a_, **k_: (fulls.append(k_.get('full')), da_(*a_, **k_))[1]
+    try:
+        for n_, o_ in enumerate(('', 'tone=limited')):
+            rd_t = RD.Redraw(ex, os.path.join(tmp, f'pack_t{n_}'), classes, FakeComfy9(), P.load_export(ex), [dict(rows_s[0], overrides=o_)], {}, {}, pal9,
+                             restart_every=0, log=lambda m: None, models=FakeModels())
+            rd_t.maps = FakeMaps9()
+            rd_t.run(['models/fold.mdl_0'])
+    finally:
+        SK.drawn_albedo = da_
+    check('redraw run: a skin\'s colour is Raven\'s in full but with tone=limited', fulls == [True, False], str(fulls))
     # eyes= through the run and verify: a skin without the glowing row, one of its plain texels named
     ex_y, out_y = os.path.join(tmp, 'ex_y'), os.path.join(tmp, 'pack_y')
     os.makedirs(os.path.join(ex_y, 'textures', 'models'))

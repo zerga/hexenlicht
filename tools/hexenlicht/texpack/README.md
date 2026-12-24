@@ -104,8 +104,9 @@ the game's paks (mdlview.py's reader):
   painted the archer's black hood in his steel armour's ramps).
 - **The albedo** (M97) is the drawing with its light taken out, its colour and brightness pulled
   to Raven's averages over 8 texels, its highlights damped; no added contrast, and only metals
-  brighter than Raven's. A row's `tone=full` lifts the limits of that pull (a pure red stays pure),
-  `detail=flat` (M98) with a prompt that calls the skin a sheet of material samples, for one the
+  brighter than Raven's. A row's `tone=limited` keeps that pull within 0.5 to 2 per channel, not
+  0 to 4 (more of the drawing's own colour).
+- **The prompt**: a row's `detail=flat` (M98) draws with one that calls the skin a sheet of material samples, for one the
   model takes for a picture of the thing (a catapult drawn across the catapult's pieces),
   `detail=hard` draws with a prompt for polished stone and crystal (the usual one's leather and
   hide words painted leather onto the mana pickups).
