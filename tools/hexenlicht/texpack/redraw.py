@@ -114,6 +114,17 @@ PROMPT_SKIN_HARD = (
     "Restore every piece at high resolution as the real, hard, smooth material, with clean flat surfaces, crisp edges, "
     "fine natural variation inside the material and a few small chips. Each piece keeps exactly its own content, outlines and colors: "
     "do not add, remove or move anything. Soft even frontal light, no cast shadows, no text.")
+# `detail=flat`: an atlas the model takes for a picture of the object. "Its pieces laid out flat on a
+# black background" and a description of the thing (a chair, a catapult, a shard of ice) drew that
+# thing on black across the sheet, the pieces under the black lost (the owner's playtest, 2026-12-24);
+# this names patches of material only, filled to their edges, and so must the row's description
+PROMPT_SKIN_FLAT = (
+    "This is a flat sheet of surface material samples: {desc}. "
+    "Redraw the whole sheet at high resolution as the same flat samples of real material, seen straight from the front. "
+    "Every patch stays exactly where it is, with its own outline, brightness and colors, and is filled with its material right up to its edges. "
+    "It is not a picture of an object: draw no object, no scene, no depth, no gaps and no black areas that are not there now. "
+    "Soft even frontal light, no cast shadows, no text.")
+SKIN_PROMPTS = {'hard': PROMPT_SKIN_HARD, 'flat': PROMPT_SKIN_FLAT}
 # the hero as image 2 (9.4's spike: the material followed it, the layout stayed image 1's)
 PROMPT_REF = (" Image 2 is only a reference for the material: draw the surfaces of image 1 as the same {noun}, "
               "with the same kind of detail, grain, wear and finish as image 2, but keep image 1's own layout, shapes and colors.")
@@ -138,6 +149,7 @@ LIGHT_GUARD = 1 / 4                 # light_guard's scale: the original's broad 
 SKIN_PAD = 8
 SKIN_SCALE = 2.0
 SKIN_GUARD = 1 / 32
+SKIN_REBALANCE = (0.8, 1.25)  # a skin set's own texels' brightness factor at most (_rebalance)
 SEAM_PASSES = 3                     # a skin's seam blends (_draw_skin): where seams meet one pass leaves a step
 GLOW = 0.1                          # a skin's glowing texels' emission (`glow=`; 0: none): the archer's eye in the game
 
@@ -461,7 +473,7 @@ def dark_fraction(rgb, q=0.2, mask=None):
 REDRAW_VERSION = '9.5.2'    # bump when a stage's output changes: a run then redoes what an older one made
 FINISH_VERSION = '9.5.4'    # bump when the last step's changes (unify): a run then rewrites textures only
 MIRROR_VERSION = 2          # skins.Atlas.mirror's: a change draws the skins with `mirror=` again
-SKIN_VERSION = '9.6.8'      # bump when a skin's own stages change (_draw_skin): the world's stay as they are
+SKIN_VERSION = '9.6.9'      # bump when a skin's own stages change (_draw_skin): the world's stay as they are
 
 SPECIAL_MAX = 0.05          # a texture mostly in the special row (rtex465, the water) is redrawn, not kept
 SKIN_SPECIAL_MAX = 0.3      # a skin's limit: the mana's runes are 5-8 % of it, the Purifier's glow 23 %
@@ -876,7 +888,7 @@ class Redraw:
         m, ph, pw = self._geometry(stem)
         gw, gh = gen_size(pw, ph, pixels=GEN_PIXELS * self._gen_scale(stem))
         seed = self.seed_of(stem)
-        prompt = (PROMPT_SKIN_HARD if p.get('detail') == 'hard' else PROMPT_A['skin']).format(desc=self.description(stem), noun=p['noun'])
+        prompt = SKIN_PROMPTS.get(p.get('detail'), PROMPT_A['skin']).format(desc=self.description(stem), noun=p['noun'])
         models = self.classes['models']
         geo = at.geometry()
         a_key = _key(png, {'prompt': prompt, 'gen': [self.classes['redraw'][k] for k in ('generator', 'text_encoder', 'vae')] + [GEN],
@@ -972,6 +984,9 @@ class Redraw:
             if i == 0:
                 info['seam_before'], info['normal_seam_before'] = s0 / inner, n0
         info['seam'], info['normal_seam'] = s1 / inner, n1
+        # the brightness it reached, not the one wanted: a metal's gain stops before it clips, and a
+        # set's _rebalance made that shortfall up on the texels a skin drew itself (the red gem 4x)
+        info['target'] = float(((alb.astype(np.float64) / 255.0) ** pipeline.GAMMA @ pipeline.LUM)[op4].mean())
         big4 = np.asarray(Image.fromarray(filled).resize((w4, h4), Image.BICUBIC))
         info['seam_orig'] = skins.seam_steps(big4, at, k, **agree) / max(skins.inner_step(big4, isl4), 1e-9)
         rough = materials.roughness(rough_raw, W, values, op4)
@@ -1053,7 +1068,8 @@ class Redraw:
         for s in draw:
             g = self.plan.group[s]
             j = g.index(s)
-            out_key[s] = _key(b'', {'v': FINISH_VERSION, 'from': [[self.state[t]['a_key'], self.state[t]['stage_key']] for t in g[:j + 1]]})
+            out_key[s] = _key(b'', {'v': FINISH_VERSION, 'from': [[self.state[t]['a_key'], self.state[t]['stage_key']] for t in g[:j + 1]],
+                                    **({'rebalance': SKIN_REBALANCE} if s in self.atlas else {})})
         # a set with a join (9.5): every member's files follow the joined texture's finished ones
         # (the joining member's rebalance reaches the members that take its texels)
         joined = lambda g: [(t, self.plan.join[t]) for t in g if t in self.plan.join]
@@ -1139,7 +1155,9 @@ class Redraw:
         mine = float((own * y)[op].mean())
         if mine <= 0:
             return 1.0
-        return float(np.clip(1.0 + (self.state[t]['target'] - float(y[op].mean())) / mine, 0.25, 4.0))
+        # a skin's own texels are one part of it (a gem in the setting it shares), not a light's pulse
+        lo, hi = SKIN_REBALANCE if t in self.atlas else (0.25, 4.0)
+        return float(np.clip(1.0 + (self.state[t]['target'] - float(y[op].mean())) / mine, lo, hi))
 
     def _finish_one(self, s, r, key):
         """The .mat (the source's: a copy has its label) and no file an earlier run made that this one doesn't."""

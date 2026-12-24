@@ -1380,6 +1380,36 @@ g = SK.gutter(img, at.mask(4))
 bg = ~at.mask(4)
 check('skins: the gutter: every texel outside the pieces a piece texel\'s, the pieces as they were',
       np.array_equal(g[~bg], img[~bg]) and set(np.unique(g[bg])) <= {60, 180}, str(np.unique(g[bg])))
+# a narrow symmetric piece over the model's middle (a face, turned a little) between far wings
+face = mdl([(0, -0.5, 5), (0, -2, 0), (0, 1, 0), (0, 1, 10), (0, -2, 10), (0, 60, 0), (0, 70, 0), (0, 60, 9), (0, -60, 0), (0, -70, 0), (0, -60, 5)],
+           [(0, 8, 7), (0, 4, 2), (0, 12, 2), (0, 12, 12), (0, 4, 12), (0, 20, 1), (0, 28, 1), (0, 20, 7), (0, 20, 9), (0, 26, 9), (0, 20, 14)],
+           [(1, (0, 1, 2), (0, 1, 2)), (1, (0, 2, 3), (0, 2, 3)), (1, (0, 3, 4), (0, 3, 4)), (1, (0, 4, 1), (0, 4, 1)),
+            (1, (5, 6, 7), (5, 6, 7)), (1, (8, 9, 10), (8, 9, 10))])
+af = SK.Atlas(face)
+check('skins: a face between wings is a mirror piece', [(q[0], q[1]) for q in af.mirrors()] == [('self', af.island_of[0])], str(af.mirrors()))
+check('skins: pieces of nearly one color have no layout to check', V.plain(np.full((8, 8, 3), 120, np.uint8), np.ones((8, 8), bool))
+      and not V.plain(np.dstack([np.tile(np.arange(8) * 30, (8, 1))] * 3).astype(np.uint8), np.ones((8, 8), bool)))
+check('skins: a seam step fails but where the original\'s own is a third larger', V.seam_fails(1.2, 0.0) and V.seam_fails(2.6, 3.0)
+      and not V.seam_fails(2.6, 4.1) and not V.seam_fails(0.9, 0.0))
+check('skins: detail= picks its prompt', 'material samples' in R.SKIN_PROMPTS['flat'] and R.SKIN_PROMPTS['hard'] != R.SKIN_PROMPTS['flat']
+      and {M.resolve('models/x.mdl_0', 'skin', [row('models/x.mdl_0', 'skin', '', 'detail=' + d_)], classes).params['detail'] for d_ in ('hard', 'flat')} == set(R.SKIN_PROMPTS))
+# a set's skin: a shortfall on the texels it shares is not made up fourfold on its own (the red gem)
+import redraw as RB
+sr = types.SimpleNamespace(atlas={'s': types.SimpleNamespace(mask=lambda k: np.ones((8, 8), bool))}, state={'s': {'target': 0.9}, 'w': {'target': 0.9}})
+own_ = np.zeros((8, 8))
+own_[:, :2] = 1
+half = np.full((8, 8, 3), 128, np.uint8)
+check('skins: a set member\'s rebalance stays small, a texture\'s as before',
+      RB.Redraw._rebalance(sr, 's', own_, half) == RB.SKIN_REBALANCE[1] and RB.Redraw._rebalance(sr, 'w', own_, half) == 4.0)
+# the paint lost under black: a picture drawn over the pieces, not a dark drawing or Raven's own black
+lp = np.full((32, 32, 3), 120, np.uint8)
+lp[:, :8] = 2
+ld = np.repeat(np.repeat(lp, 4, 0), 4, 1)
+lb = ld.copy()
+lb[64:, 32:] = 0
+lin_ = np.ones((32, 32), bool)
+check('skins: lost_paint counts black over paint only', SK.lost_paint(lp, ld, lin_, 4) == 0 and SK.lost_paint(lp, (ld * 0.7).astype(np.uint8), lin_, 4) == 0
+      and 0.3 < SK.lost_paint(lp, lb, lin_, 4) < 0.45, f'{SK.lost_paint(lp, lb, lin_, 4):.2f}')
 # a mirror pair: the same triangle at +y and -y, laid out as mirror images about x = 16
 pair = mdl([(0, 5, 0), (0, 10, 0), (0, 5, 10), (0, -5, 0), (0, -10, 0), (0, -5, 10)],
            [(0, 4, 2), (0, 10, 2), (0, 4, 12), (0, 27, 2), (0, 21, 2), (0, 27, 12)],
@@ -1464,7 +1494,7 @@ srow = lambda o: [{'pattern': 'models/x.mdl_0', 'purpose': 'creature', 'tier': '
 rs = M.resolve('models/x.mdl_0', 'skin', srow('mirror=-y;pieces=1,2:cloth|3:bone;glow=0.2;detail=hard;tone=full;eyes=1,2,3,4:127,137|5,6,7,8:127'), classes)
 bad = []
 for o, kind in (('mirror=x', 'skin'), ('mirror=-y', 'world'), ('pieces=1:cloth', 'world'), ('pieces=a:cloth', 'skin'), ('glow=-1', 'skin'),
-                ('detail=soft', 'skin'), ('tone=full', 'world'), ('eyes=1,2,3,4:127', 'world'), ('eyes=1,2,3,4:256', 'skin'), ('eyes=1:127', 'skin')):
+                ('detail=soft', 'skin'), ('tone=full', 'world'), ('detail=flat', 'world'), ('eyes=1,2,3,4:127', 'world'), ('eyes=1,2,3,4:256', 'skin'), ('eyes=1:127', 'skin')):
     try:
         M.resolve('models/x.mdl_0', kind, srow(o), classes)
         bad.append(o)
@@ -1545,7 +1575,13 @@ with tempfile.TemporaryDirectory() as tmp:
         yy_, xx_ = np.nonzero(~inm)
         im[yy_[0], xx_[0]] = 255 - im[yy_[0], xx_[0]]
         return im
-    cases = [('.png', out_px, 'gutter'), ('_n.png', out_px, 'gutter'), ('_orm.png', out_px, 'gutter'), ('_e.png', None, 'glowing texels without'),
+    def blacked(im):        # half of the skin black: another picture on it
+        im[:, :im.shape[1] // 2] = 0
+        return im
+
+    def another(im):        # its brightness turned round: another picture, no paint lost
+        return np.where(inm[..., None], 60 + (255 - im) // 2, im).astype(np.uint8)
+    cases = [('.png', blacked, 'paint lost'), ('.png', another, 'another picture'), ('.png', out_px, 'gutter'), ('_n.png', out_px, 'gutter'), ('_orm.png', out_px, 'gutter'), ('_e.png', None, 'glowing texels without'),
              ('.mat', lambda m_: m_.replace('emissive', 'emission'), 'glowing texels without')]
     silent = [(suf, want) for suf, ch, want in cases if not any(want in e_ for e_ in damaged(suf, ch))]
     check('verify: a skin\'s damaged gutter, glow and .mat fail', not silent, str(silent))

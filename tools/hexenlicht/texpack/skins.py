@@ -219,7 +219,7 @@ class Atlas:
         span = max(np.ptp(self.V[:, 1]), 1e-3)
         corners = [np.unique(np.round(self.uv[ts].reshape(-1, 2), 3), axis=0) for ts in self.islands]
         verts = [self.V[np.unique(self.vi[ts])] for ts in self.islands]
-        out, used = [], set()
+        out, used, late = [], set(), []
         for i in range(len(self.islands)):
             for j in range(i, len(self.islands)):
                 if i in used or j in used or len(corners[i]) != len(corners[j]) or len(corners[i]) < 3:
@@ -238,15 +238,21 @@ class Atlas:
                 c = min((float(v) for v in range(int(np.floor(c)) - 1, int(np.ceil(c)) + 2)), key=off)
                 if i == j:
                     y = verts[i][:, 1]
-                    if len(self.islands[i]) >= 4 and y.min() < -SIDE * span and y.max() > SIDE * span:
+                    if len(self.islands[i]) < 4:
+                        continue
+                    if y.min() < -SIDE * span and y.max() > SIDE * span:
                         out.append(('self', i, i, c))
                         used.add(i)
+                    elif y.min() < 0 < y.max() and abs(y.min() + y.max()) <= 0.5 * np.ptp(y):
+                        # narrow against the model's span but over its middle: a head between wings,
+                        # turned a little (the imp's face); a pair of such pieces is a pair first
+                        late.append(('self', i, i, c))
                     continue
                 ci, cj = verts[i].mean(0), verts[j].mean(0)
                 if ci[1] * cj[1] < 0 and abs(ci[1] + cj[1]) <= 0.1 * span and abs(ci[0] - cj[0]) <= 0.1 * span:
                     out.append(('pair', i, j, c))
                     used |= {i, j}
-        self._mirrors = out
+        self._mirrors = out = sorted(out + [m for m in late if m[1] not in used], key=lambda m: m[1])
         return out
 
     def _plus_y_right(self, i):
@@ -650,6 +656,20 @@ def pieces_card(m, atlas, skin, out, views=(0, 90, 180, 270), size=360, scale=No
                    stroke_width=2, stroke_fill=(0, 0, 0))
     card.save(out)
     return card
+
+
+def lost_paint(orig, out, inside, k):
+    """The share of the pieces' texels (inside, 1x) whose paint is gone: under a quarter of the
+    original's luminance over about 5 texels, where the original isn't near-black itself. The model
+    took an atlas for a picture and drew the object on black over the pieces (a catapult across the
+    catapult's sheet): the layout alone was a note, and such skins passed."""
+    from imaging import _box, _lin, _smooth
+    a = _lin(orig[..., :3]) @ LUM3
+    b = _box(_lin(out[..., :3]) @ LUM3, k)[:a.shape[0], :a.shape[1]]
+    f = inside.astype(np.float64)
+    w = np.maximum(_smooth(f, 2, False), 1e-6)
+    a, b = _smooth(a * f, 2, False) / w, _smooth(b * f, 2, False) / w
+    return float((inside & (a > 0.004) & (b < 0.25 * a)).sum() / max(inside.sum(), 1))
 
 
 def piece_layout(orig, out, ids, k, min_texels=64):

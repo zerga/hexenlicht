@@ -45,6 +45,12 @@ CORE = 3                    # a texel is its material's for the checks this far 
 # (12-50 degrees drawn, 2-7 blended)
 SKIN_SEAM = 1.0
 SKIN_NORMAL_SEAM = 10.0
+# the paint lost under black (skins.lost_paint): the first full run's broken skins 7-47 %, the
+# good ones under 5.5 %); and a skin's layout, under which it is
+# another picture (the broken ones that lost no paint 0.15; noise reads about 0.25)
+SKIN_LOST = 0.06
+SKIN_SHAPES = 0.2
+SKIN_PLAIN = 0.2
 
 
 def _load(path):
@@ -263,15 +269,21 @@ def check_redraw(ex, pack, entry, res, palette, tab, own=None, repeats=None, pic
     layout = redraw.layout_kept(bled, rgb, materials.ratio_map(orig_rgb, idx, values), inside)
     if drift > DRIFT:
         notes.append(f'color drift {drift:.4f}')
-    if flat(orig_rgb, orig_a):
+    if flat(orig_rgb, orig_a) or (atlas is not None and plain(orig_rgb, inside)):
         pass
     elif tier in SHAPE_TIERS and layout < SHAPES:
         errs.append(f'the shapes moved: layout kept {layout:.2f}')
+    elif atlas is not None and layout < SKIN_SHAPES:
+        errs.append(f'another picture: layout kept {layout:.2f}')
     elif layout < LAYOUT.get(tier, 0.5):
         notes.append(f'layout kept {layout:.2f}')
     if tier == 'liquid':
         notes += caustic_notes(orig_rgb, rgb)
     if atlas is not None:
+        import skins
+        lost = skins.lost_paint(bled, rgb, inside, 4)
+        if lost > SKIN_LOST:
+            errs.append(f'paint lost: {lost:.0%} of the pieces black where the original isn\'t')
         skin_checks(base, p, atlas, orig_rgb, raven, inside, rgb, palette, errs, notes, bled, materials.fill_holes(idx, False), entry.stem)
     return errs, notes
 
@@ -288,7 +300,11 @@ def skin_checks(base, p, atlas, orig_rgb, raven, inside, rgb, palette, errs, not
     in4 = atlas.mask(4)
     step = skins.seam_steps(rgb, atlas, 4, orig=filled, mat=mat) / max(skins.inner_step(rgb, in4), 1e-9)
     if atlas.seams() and step > SKIN_SEAM:
-        errs.append(f'seams: a step of {step:.2f} across them against the step inside its pieces (at most {SKIN_SEAM:g})')
+        # Raven's own paint may break at a seam (the escargolon's head, 4.1): only a note under his
+        big = np.asarray(Image.fromarray(filled).resize(rgb.shape[1::-1], Image.BICUBIC))
+        own = skins.seam_steps(big, atlas, 4, orig=filled, mat=mat) / max(skins.inner_step(big, in4), 1e-9)
+        what = f'seams: a step of {step:.2f} across them against the step inside its pieces (at most {SKIN_SEAM:g}; the original\'s {own:.2f})'
+        (errs if seam_fails(step, own) else notes).append(what)
     maps = {suf: _load(base + suf) for suf in ('.png', '_n.png', '_orm.png', '_e.png') if os.path.exists(base + suf)}
     if '_n.png' in maps and atlas.seams():
         ang = skins.seam_steps(maps['_n.png'], atlas, 4, normal=True, orig=filled, mat=mat)
@@ -323,6 +339,18 @@ def flat(orig_rgb, orig_a=None):
     bled = pipeline.bleed(orig_rgb, orig_a, pipeline.margin_for(*orig_rgb.shape[1::-1]))
     y0 = redraw._lin(bled) @ pipeline.LUM
     return float(redraw._highpass(y0, max(2, min(y0.shape) // 8)).std()) < 0.01 * max(float(y0.mean()), 1e-6)
+
+
+def seam_fails(step, own):
+    """Whether a skin's step across its seams fails: over SKIN_SEAM, and not well under Raven's own."""
+    return step > SKIN_SEAM and step > 0.75 * own
+
+
+def plain(orig_rgb, inside):
+    """A skin whose pieces are nearly one color (Death's bone shards, a spread under a fifth of
+    their mean): what little is there is dither, and its layout reads noise."""
+    v = ((orig_rgb[..., :3].astype(np.float64) / 255.0) ** pipeline.GAMMA @ pipeline.LUM)[inside]
+    return v.size == 0 or float(v.std()) < SKIN_PLAIN * max(float(v.mean()), 1e-6)
 
 
 def caustic(rgb):

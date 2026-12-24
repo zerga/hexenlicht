@@ -255,7 +255,10 @@ doesn't use.
   `cards --pieces`) a material where Raven painted them in another material's ramps (the
   archer's black hood in his armour's steel greys); `mirror=+y|-y` (M94) evens a lopsided
   model, `glow=` (M95) the strength of its glowing texels; `detail=hard;tone=full` (M97) for a
-  skin of polished stone or crystal in pure colours (the mana).
+  skin of polished stone or crystal in pure colours (the mana); `detail=flat;tone=full` (M98)
+  for a sheet without black around its pieces (an ice shard, a snow pile) or whose thing the
+  redraw would draw instead (a chair, a catapult): its description names materials only
+  ("dark red-brown oak planks, iron straps"), never the thing.
 - **family**: a model group whose skins should read alike (hub `models`, prefix `md-`): a
   creature's body, head and limbs (`md-imp`, `md-golem`), a boss with its mount (`md-death`),
   a player class and its head (`md-paladin`), a class's weapons in the hand and as pickups

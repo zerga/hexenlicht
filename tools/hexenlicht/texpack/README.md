@@ -105,6 +105,8 @@ the game's paks (mdlview.py's reader):
 - **The albedo** (M97) is the drawing with its light taken out, its colour and brightness pulled
   to Raven's averages over 8 texels, its highlights damped; no added contrast, and only metals
   brighter than Raven's. A row's `tone=full` lifts the limits of that pull (a pure red stays pure),
+  `detail=flat` (M98) with a prompt that calls the skin a sheet of material samples, for one the
+  model takes for a picture of the thing (a catapult drawn across the catapult's pieces),
   `detail=hard` draws with a prompt for polished stone and crystal (the usual one's leather and
   hide words painted leather onto the mana pickups).
 - **Mirrors**: a row's `mirror=+y` or `-y` copies that side of the model's paint onto its
@@ -127,7 +129,8 @@ the game's paks (mdlview.py's reader):
 A model's skins that share texels are a set (M69), the texels outside their pieces never
 shared; copies (the same pixels and pieces) are drawn once. `verify` checks a skin's pieces as
 the world's textures (materials, cavities, light, layout) and fails a step across its seams
-over the step inside its pieces, normal maps more than 10° apart there, a gutter that isn't the
+over the step inside its pieces, normal maps more than 10° apart there, paint lost under black
+(over 6 % of the pieces), another picture (the layout under 0.2), a gutter that isn't the
 pieces' and a glow without its `_e`; it notes pieces whose shapes moved.
 
 ```
