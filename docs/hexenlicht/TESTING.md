@@ -1062,6 +1062,29 @@ pools' views float):
   turns with the view. Walking, crouching and the motion in play aren't
   scripted.
 
+## First-person weapons (6.22)
+
+A change to how the view weapon is traced, before and after, per class
+(`playerclass` 1–5, the Demoness with `-Portals`; demo1's start, god,
+notarget, `host_framerate 0.02`, `viewsize 130`): `impulse 9`, 130 waits,
+then each `impulse 1`–`4` with a `vk_screenshot <name> 1` every 4 frames for
+112 frames, and through a 24-frame `+attack`; at `fov` 90 and 120.
+`r_debugview 1` (the base color, no lighting noise) makes the weapon switches
+repeat to within about ten pixels between runs, except for particles (the ice
+staff's too) and the message line at the top.
+Firing doesn't repeat (the hammer's swing is picked at random): look at those
+shots for holes.
+
+- 6.22's: only the spellbook's pages change (up to 45,000 pixels at 960x540).
+  The other weapons differ by up to about 230 pixels in the switches: the
+  inner side of an open mesh showed past its edge (the gauntlet's rim, the
+  meteor staff's wings), and the crossbow has a few small two-sided faces;
+  GL culls both. Validation 0/0 in every run.
+- `glh2` (the same script with `screenshot`) shows the same page side in every
+  phase of both turns, and the same black notch at the left page's edge (in
+  Raven's skin). It can take 30 s to open its window: give it a `-Timeout` of
+  180 and run it alone.
+
 ## View blends (6.6)
 
 `blend_run.ps1 -Out <folder>` runs glh2 and Hexenlicht (`-Exe` one of
