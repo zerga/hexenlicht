@@ -660,6 +660,71 @@ palette and the game (as 9.2's: never your own folder). `$py` is ComfyUI's Pytho
 - **Not covered:** the whole export (9.5), skins (9.6: they take 5.8's upscale until then),
   the occlusion in the renderer (9.7).
 
+## The world pack (9.5)
+
+The steps are the README's "The world pack" (`tools/hexenlicht/texpack`; DECISIONS M72–M76).
+What checks them:
+
+1. **The pure functions:** `selftest.py` adds the hero candidates (a family's lead and the
+   layout member that takes it as its reference; the label, a rougher and a finer finish, two
+   seeds each, the first the run's; the member drawn with the candidate's lead and finish; the
+   rows' seeds, finishes and pack as they were after; a single texture's candidates with its
+   hero's drawing from the pack), their page and `--apply` (the finish into `families.csv` with
+   its comments and line ends, the lead's seed as the owner's, another member's seed in its set
+   taken off), a seed onto a texture's copies and animation frames (`twins`), the finish in a
+   family's reimagine and layout members' prompts only, `reseed` (a failure fixed by the first
+   seed that passes, written into the set's seed row; the owner's seed, other failures and a
+   stale `verify.csv` row left; the next try after its own earlier seed; a set drawn whole and
+   unified before its check), the review (a texture's page, the order of a page, parts,
+   "another seed" in turn, `--apply` and its label edit through `merge` keeping the tier and
+   regions), `packviews` (a run's shots, its hits and the brightness against the same run's
+   originals) and the liquids' caustic notes. No GPU, no models.
+2. **`views_run.ps1 -Pack`** (PowerShell, not in the selftest): a small run first (a candidate
+   pack of a few textures, `-CloseOnly`); the log names each texture (`vk_materials here`), the
+   data copy's `data1\textures` is empty again after the run, and a Debug run ends with
+   `Vulkan validation: 0 errors, 0 warnings`.
+3. **The pack:** `verify` over every world and liquid texture passes (after `reseed` and the
+   reviews' redraws); in the game every hub's views before and after (`-Before`), each still
+   naming its texture.
+4. **Shipped:** the DDS pack (`pack_dds.ps1`) in a data copy: `vk_materials problems` lists
+   nothing, a liquid's caustic shows (its full mip chain), a Debug run's validation 0/0.
+
+## Skins v2 (9.6)
+
+The skins through the redraw (`tools/hexenlicht/texpack`: `skins.py`, `redraw.py`,
+`skinview.py`; its README, "Skins"; DECISIONS M90–M97). `$py`, the export and the data copy as
+9.4's; the originals and what is made from them stay outside the repository.
+
+1. **The pure functions:** `selftest.py` adds the pieces, seams, mirror pieces and gutter of a
+   small model (a mirrored texel stays a palette colour, a glow on one side comes out alike on
+   both), the skin's albedo (its tone with and without limits, a rune in Raven's colour), the manifest's skin keys and
+   what they refuse, and a skin through the driver with a stand-in for the model: its maps and
+   glow, light and brightness unaffected by its holes, `verify` passing it and failing a damaged
+   gutter, glow or `.mat`. No GPU, no models.
+2. **The labels:** `texpack.py cards --pieces` (the README's "Skins") for a skin whose materials
+   look wrong: the material each texel gets, by piece.
+3. **The run:** `texpack.py run --kind skin --data <data copy> --out <pack>`; after a change to the
+   stages `--reuse` (every skin again from its kept drawing, about 35 minutes with the GPU to
+   itself; without `--reuse` only what changed). Without `--attach` it starts ComfyUI itself.
+4. **The check:** `texpack.py verify --kind skin --data <data copy> --pack <pack>`.
+   On 2026-12-23, 541 of 544 (421 redrawn, 123 upscaled `fx`) passed. The 3 failures, none
+   fixed by six more seeds: `mummy_1` (a step across its seams of 1.01, at most 1),
+   `puzzle/redgem_0` (1.29) and `splnter2_0` (its normal map's two sides 12.2° apart, at most 10).
+   Another seed for a failure: a small pack per `--seed <base>` with `--stems`, verified and
+   looked at, then the seed it used as the row's `seed=` (`reseed` takes the world's textures
+   only).
+5. **Looking:** `texpack.py turntable` beside the originals, or the DDS pack (`pack_dds.ps1`, in
+   PowerShell 7) in a data copy, `r_materials 0`/`1` to compare. `verify` doesn't see everything:
+   it passed the archer's unequal eyes, the leathery mana (both found by the owner in the game)
+   and the fire imp, whose red eyes the model had left out of its drawing (`eyes=` since).
+6. **In the game:** `proof_run.ps1 -Creatures -Pack <pack> -Data <data copy>` (demo1 creates the
+   imp and the archer).
+   2026-12-23, Debug, 1280x720, the DDS pack (1,823 files, 1.0 GB): `vk_materials problems`
+   lists nothing, `Vulkan validation: 0 errors, 0 warnings`. The archer shows from behind in
+   the imp's view and his own view is blocked by a tombstone, so his eyes were compared on the
+   textures (45 and 54 glowing texels on either side of his hood, 54 and 54 on his mask).
+- **Not covered:** each skin in the game; the meshes' own asymmetry; the occlusion (9.7).
+
 ## Effects (6.1)
 
 E6's checklist ([EFFECTS.md](EFFECTS.md), DECISIONS X1) names each effect's
@@ -996,6 +1061,29 @@ pools' views float):
 - **Moving:** `v1_turn` turns 40° (`+right`) before its shot: the shadow
   turns with the view. Walking, crouching and the motion in play aren't
   scripted.
+
+## First-person weapons (6.22)
+
+A change to how the view weapon is traced, before and after, per class
+(`playerclass` 1–5, the Demoness with `-Portals`; demo1's start, god,
+notarget, `host_framerate 0.02`, `viewsize 130`): `impulse 9`, 130 waits,
+then each `impulse 1`–`4` with a `vk_screenshot <name> 1` every 4 frames for
+112 frames, and through a 24-frame `+attack`; at `fov` 90 and 120.
+`r_debugview 1` (the base color, no lighting noise) makes the weapon switches
+repeat to within about ten pixels between runs, except for particles (the ice
+staff's too) and the message line at the top.
+Firing doesn't repeat (the hammer's swing is picked at random): look at those
+shots for holes.
+
+- 6.22's: only the spellbook's pages change (up to 45,000 pixels at 960x540).
+  The other weapons differ by up to about 230 pixels in the switches: the
+  inner side of an open mesh showed past its edge (the gauntlet's rim, the
+  meteor staff's wings), and the crossbow has a few small two-sided faces;
+  GL culls both. Validation 0/0 in every run.
+- `glh2` (the same script with `screenshot`) shows the same page side in every
+  phase of both turns, and the same black notch at the left page's edge (in
+  Raven's skin). It can take 30 s to open its window: give it a `-Timeout` of
+  180 and run it alone.
 
 ## View blends (6.6)
 

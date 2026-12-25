@@ -171,6 +171,15 @@ target_compile_definitions(glhexen2 PRIVATE
 )
 target_link_libraries(glhexen2 PRIVATE h2_client_settings)
 
+# MSVC 14.52 (14.52.37025, GitHub's runners since December 2026) crashes with
+# C1001 while optimizing gl_screen.c's SB_IntermissionOverlay for glhexen2: the
+# file (HUD and screen layout, in both clients) is compiled without optimization
+# there. Take this out once a later compiler builds it.
+if(MSVC_VERSION GREATER_EQUAL 1952)
+	set_source_files_properties(engine/h2shared/gl_screen.c PROPERTIES
+		COMPILE_OPTIONS "$<$<NOT:$<CONFIG:Debug>>:/Od>")
+endif()
+
 # Copy the codec DLLs next to the executable.
 add_custom_command(TARGET glhexen2 POST_BUILD
 	COMMAND ${CMAKE_COMMAND} -E copy_if_different ${H2_CODEC_DLLS} $<TARGET_FILE_DIR:glhexen2>

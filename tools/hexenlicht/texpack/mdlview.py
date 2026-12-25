@@ -101,7 +101,7 @@ def read_mdl(b, max_frames=1):
             vi = si = struct.unpack_from('<3i', b, p + t * 16 + 4)
         tris.append((front, tuple(vi), tuple(si)))
     p += nt * 16
-    frames = []
+    frames, names = [], []
     poses = 0
 
     def verts(q):
@@ -116,9 +116,10 @@ def read_mdl(b, max_frames=1):
         for _ in range(cnt):
             if len(frames) < max_frames:
                 frames.append(verts(p + 8 + 16))
+                names.append(b[p + 8:p + 24].split(b'\0')[0].decode('latin-1'))     # the pose's name (9.6's turntable)
             p += 8 + 16 + nv * 4
         poses += cnt
-    return dict(rapo=rapo, sw=sw, sh=sh, skins=skins, st=st, tris=tris, frames=frames,
+    return dict(rapo=rapo, sw=sw, sh=sh, skins=skins, st=st, tris=tris, frames=frames, names=names,
                 flags=flags, numframes=poses, numverts=nv)
 
 

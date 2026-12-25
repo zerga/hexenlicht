@@ -29,6 +29,7 @@ class/description replaces an earlier one's, its overrides add to them.
 """
 import csv
 import fnmatch
+import re
 import os
 import tomllib
 
@@ -142,6 +143,83 @@ def resolve(stem, kind, rows, classes):
     for k, v in over.items():
         if k == 'seed':     # the redraw's seed (9.4): an override only, so 5.8's keys of other rows stay
             params[k] = int(v)
+            continue
+        if k == 'hero':     # `hero=none`: a layout member drawn without its family's hero (9.5)
+            if v != 'none':
+                raise ValueError(f"{stem}: hero={v}: only hero=none")
+            params[k] = v
+            continue
+        if k == 'whole':    # `whole=<name>@<y>,<x>`: a piece of one picture, drawn whole and cut out (9.5)
+            m = re.fullmatch(r'([^@\s]+)@(\d+),(\d+)', v)
+            if not m:
+                raise ValueError(f"{stem}: whole={v}: whole=<name>@<y>,<x>")
+            params[k] = (m.group(1), int(m.group(2)), int(m.group(3)))
+            continue
+        # `tile=0`: a picture that doesn't repeat, padded mirrored, no seam blended; `tile=y`: a strip
+        # that repeats only top to bottom (9.5)
+        if k == 'tile':
+            if v not in ('0', '1', 'y'):
+                raise ValueError(f"{stem}: tile={v}: 0, 1 or y")
+            params[k] = v if v == 'y' else int(v)
+            continue
+        # `mirror=x`: the drawing's left half mirrored over its right; `mirror=xy`, a whole's row:
+        # its pieces mirrored to the right and below (9.5); a skin's `mirror=+y` or `-y`: the side of
+        # its model whose paint its mirror pieces get (9.6)
+        if k == 'mirror':
+            want = ('+y', '-y') if kind == 'skin' else ('x', 'xy')
+            if v not in want:
+                raise ValueError(f"{stem}: mirror={v}: mirror={' or mirror='.join(want)}")
+            params[k] = v
+            continue
+        # a skin's `pieces=18,19,20:cloth|21,24:bone`: pieces of its atlas (the numbers on its card)
+        # with a material over their ramps' (9.6)
+        if k == 'pieces':
+            if kind != 'skin':
+                raise ValueError(f"{stem}: pieces= is a skin's")
+            out = []
+            for part in v.split('|'):
+                m = re.fullmatch(r'\s*(\d+(?:\s*,\s*\d+)*)\s*:\s*([a-z]+)\s*', part)
+                if not m:
+                    raise ValueError(f"{stem}: pieces={v}: pieces=<n>,<n>:<material>|<n>:<material>")
+                out.append((tuple(int(x) for x in m.group(1).split(',')), m.group(2)))
+            params[k] = tuple(out)
+            continue
+        # a skin's `eyes=110,80,120,81:127,137|...`: texels (a box x0,y0,x1,y1 on the atlas: palette
+        # colours) that are kept and glow as the palette's glowing row does (the fire imp's eyes are
+        # painted in plain colours, 9.6)
+        if k == 'eyes':
+            if kind != 'skin':
+                raise ValueError(f"{stem}: eyes= is a skin's")
+            out = []
+            for part in v.split('|'):
+                m = re.fullmatch(r'(\d+(?:,\d+){3}):(\d+(?:,\d+)*)', part.replace(' ', ''))
+                cols = tuple(int(x) for x in m.group(2).split(',')) if m else ()
+                if not m or max(cols) > 255:
+                    raise ValueError(f"{stem}: eyes={v}: eyes=<x0>,<y0>,<x1>,<y1>:<palette colour>,<colour>|...")
+                out.append((tuple(int(x) for x in m.group(1).split(',')), cols))
+            params[k] = tuple(out)
+            continue
+        if k == 'glow':     # a skin's glowing texels' emission (9.6): `glow=0` none
+            if kind != 'skin':
+                raise ValueError(f"{stem}: glow= is a skin's")
+            params[k] = float(v)
+            if params[k] < 0:
+                raise ValueError(f"{stem}: glow={v}: at least 0")
+            continue
+        # a skin of polished stone or crystal (the mana, 9.6): `detail=hard`: the prompt without its
+        # leather, cloth and hide; `tone=limited`: Raven's colours only within TONE_GAIN's limits (0.5-2; the default 0-4);
+        # `detail=flat`: the prompt for a sheet the model takes for a picture of the object
+        if k in ('detail', 'tone'):
+            want = {'detail': ('hard', 'flat'), 'tone': ('limited',)}[k]
+            if kind != 'skin' or v not in want:
+                raise ValueError(f"{stem}: {k}={v}: only {k}={f' or {k}='.join(want)}, on a skin")
+            params[k] = v
+            continue
+        if k == 'join':     # `join=<stem>[@<ramp>,...]`: the neighbour's drawing on the texels it shares (9.5)
+            m = re.fullmatch(r'([^@\s]+)(?:@([a-z]+(?:,[a-z]+)*))?', v)
+            if not m:
+                raise ValueError(f"{stem}: join={v}: join=<stem> or join=<stem>@<ramp>,<ramp>")
+            params[k] = (m.group(1), tuple(m.group(2).split(',')) if m.group(2) else ())
             continue
         if k not in params:
             raise ValueError(f"{stem}: unknown override key '{k}'")

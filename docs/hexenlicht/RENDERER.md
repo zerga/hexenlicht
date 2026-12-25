@@ -3033,7 +3033,9 @@ Story 4.10: Hexen II's darkness as GL shows it.
   traced first, from GL's near plane 4 units in front of the eye, and where
   it is hit it is the pixel's surface with no effects over it (GL's depth
   range hack); no back-face culling (GL draws `EF_SPECIAL_TRANS` models
-  two-sided); threads past the fields' size return (the dispatch is rounded
+  two-sided) but for the weapon's ray (6.22, DECISIONS X57: the spellbook's
+  pages are two sides on the same vertices; a cutout weapon's instance
+  turns culling off); threads past the fields' size return (the dispatch is rounded
   up to 8x8 groups); no readback, god rays or light-buffer PVS overlay; water keeps
   its geometric normal while there is no water normal map (Q2RTX's global
   waves; since 6.5 a liquid's surface has Hexen II's turbulence as its
@@ -3083,7 +3085,7 @@ Story 4.10: Hexen II's darkness as GL shows it.
     show its emission; the last pass shows it (no pass to continue). The
     rays cull back faces as in Q2RTX, which skips the
     inside faces of turbulent volumes and a translucent model's far side;
-    the primary rays don't (R11), so a two-sided `EF_SPECIAL_TRANS` model
+    the primary rays don't (R11; the weapon's does, X57), so a two-sided `EF_SPECIAL_TRANS` model
     seen from behind through a translucent surface loses its back faces
     (kept in 6.4: culling them is what lets a ray through a translucent
     model reach the world in one pass). A ray from inside a
