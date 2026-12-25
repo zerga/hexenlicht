@@ -103,9 +103,11 @@ the game's paks (mdlview.py's reader):
   gives pieces (their numbers on the piece card, below) a material over their ramps' (Raven
   painted the archer's black hood in his steel armour's ramps).
 - **The albedo** (M97) is the drawing with its light taken out, its colour and brightness pulled
-  to Raven's averages over 8 texels, its highlights damped; no added contrast, and only metals
+  to Raven's averages over 8 texels, each material's among its own, its highlights damped; no added contrast, and only metals
   brighter than Raven's. A row's `tone=limited` keeps that pull within 0.5 to 2 per channel, not
-  0 to 4 (more of the drawing's own colour).
+  0 to 4 (more of the drawing's own colour). Where the drawing is black over his paint (a face the
+  model took for the background) his own paint is put back (M98; the state's `put_back`, in texels).
+  Black iron dithered with orange is one material, `blackiron`: an oxide, not brightened as a metal.
 - **The prompt**: a row's `detail=flat` (M98) draws with one that calls the skin a sheet of material samples, for one the
   model takes for a picture of the thing (a catapult drawn across the catapult's pieces),
   `detail=hard` draws with a prompt for polished stone and crystal (the usual one's leather and
@@ -131,8 +133,9 @@ A model's skins that share texels are a set (M69), the texels outside their piec
 shared; copies (the same pixels and pieces) are drawn once. `verify` checks a skin's pieces as
 the world's textures (materials, cavities, light, layout) and fails a step across its seams
 over the step inside its pieces, normal maps more than 10° apart there, paint lost under black
-(over 6 % of the pieces), another picture (the layout under 0.2), a gutter that isn't the
-pieces' and a glow without its `_e`; it notes pieces whose shapes moved.
+(over 6 % of the pieces, or over 100 of the original's texels in the finished skin), another picture (the layout under 0.2), a gutter that isn't the
+pieces' and a glow without its `_e`; it notes pieces whose shapes moved and a skin with over 500 texels put
+back (what the model drew elsewhere may be off too: look at it).
 
 ```
 & $py tools\hexenlicht\texpack\texpack.py cards --pieces --kind skin --select <list> --data <game data> --out <dir>\c
