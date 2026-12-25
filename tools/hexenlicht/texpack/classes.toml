@@ -287,6 +287,7 @@ tile = { what = "glazed or fired tiles, mosaic", rough_min = 0.35, rough_max = 0
 plaster = { what = "plaster, stucco, painted wall", rough_min = 0.8, rough_max = 0.98 }
 wood = { what = "timber, planks, carved or painted wood", rough_min = 0.55, rough_max = 0.85 }
 iron = { what = "wrought or cast iron, dark and dull", metallic = 1, contrast = 1.0, albedo_ratio = 5.0, reflectance = 0.57, rough_min = 0.45, rough_max = 0.8 }
+blackiron = { what = "blackened iron: under its black forge scale, no bare metal", rough_min = 0.35, rough_max = 0.7 }
 steel = { what = "bright worked steel: blades, plate armour", metallic = 1, contrast = 1.0, albedo_ratio = 5.0, reflectance = 0.57, rough_min = 0.25, rough_max = 0.55 }
 bronze = { what = "bronze or brass", metallic = 1, contrast = 1.0, albedo_ratio = 5.0, reflectance = 0.62, rough_min = 0.3, rough_max = 0.65 }
 gold = { what = "gold and gilding", metallic = 1, contrast = 1.0, albedo_ratio = 5.0, reflectance = 0.74, rough_min = 0.2, rough_max = 0.5 }

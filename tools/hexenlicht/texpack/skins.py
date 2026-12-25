@@ -373,7 +373,7 @@ def drawn_glow(alb, drawn, col, w, k):
     return np.clip(np.round(alb * (1 - w[..., None]) + out * w[..., None]), 0, 255).astype(np.uint8)
 
 
-def drawn_albedo(orig, drawn, k, mask, scale=None, up=None, full=False, glow=None):
+def drawn_albedo(orig, drawn, k, mask, scale=None, up=None, full=False, glow=None, mats=None):
     """A skin's albedo (9.6, the owner's playtests): the drawing itself, its colour and brightness
     pulled to Raven's only as averaged over `scale` of his texels (TONE_SCALE; a smooth gain per
     channel within GLOW_GAIN: FLUX's new colours, the moss on the angel, go; its detail and form
@@ -382,7 +382,10 @@ def drawn_albedo(orig, drawn, k, mask, scale=None, up=None, full=False, glow=Non
     brought back his palette's dither and his blur. orig: the original (1x, the gutter filled),
     drawn: the drawing at k times with its light taken out, mask: its pieces (k), full: within
     GLOW_GAIN, not TONE_GAIN (a row's `tone=limited`), glow: glow_layer's weight: those texels
-    are left out of the averages (the mana's runes tinted the stone around them)."""
+    are left out of the averages (the mana's runes tinted the stone around them), mats: (each of
+    the original's texels' material, the materials' weights at k): the averages are taken within
+    each material, his against the drawing's, and the gains mixed by the weights (a barrel's
+    bands, a few texels wide, took the staves' correction and the staves the bands')."""
     from scipy import ndimage
     from PIL import Image
     scale = TONE_SCALE if scale is None else scale
@@ -395,6 +398,27 @@ def drawn_albedo(orig, drawn, k, mask, scale=None, up=None, full=False, glow=Non
     w = mask if glow is None else mask * (1.0 - np.clip(2.0 * glow, 0, 1))
     gain = np.dstack([masked_smooth(base[..., c], w, scale * k, gauss) / np.maximum(masked_smooth(d[..., c], w, scale * k, gauss), 1e-4)
                       for c in range(3)])
+    if mats is not None:
+        idx, W_ = mats
+        free = w.astype(np.float64)
+        f1 = np.asarray(Image.fromarray(free.astype(np.float32)).resize(idx.shape[::-1], Image.BOX)).astype(np.float64)
+        rav, total, share = lin(orig), np.zeros_like(gain), np.zeros((H, W))
+        for i in range(len(W_)):
+            here = (idx == i) * f1
+            if here.sum() < 1:
+                continue
+            n1 = gauss(here, scale)
+            wi = W_[i] * free
+            n4 = gauss(wi, scale * k)
+            up4 = lambda y: np.asarray(Image.fromarray(y.astype(np.float32)).resize((W, H), Image.BILINEAR)).astype(np.float64)   # noqa: E731
+            # sure where both have some of the material nearby; else the plain gain
+            sure = np.clip(np.minimum(up4(n1), n4) / 0.02, 0, 1)
+            g = np.dstack([up4(gauss(rav[..., c] * here, scale) / np.maximum(n1, 1e-6)) /
+                           np.maximum(gauss(d[..., c] * wi, scale * k) / np.maximum(n4, 1e-6), 1e-4) for c in range(3)])
+            v = W_[i] * sure
+            total += np.clip(g, *GLOW_GAIN) * v[..., None]
+            share += v
+        gain = total + gain * np.clip(1.0 - share, 0, 1)[..., None]
     out = d * np.clip(gain, *(GLOW_GAIN if full else TONE_GAIN))
     y = np.maximum(out @ LUM3, 1e-4)
     ld = np.log(y / np.maximum(masked_smooth(y, mask, GLOSS_SCALE * k, gauss), 1e-4))
@@ -579,7 +603,7 @@ def _island_colors(n):
 
 
 MATERIAL_COLORS = {'stone': (150, 150, 150), 'marble': (220, 220, 230), 'brick': (170, 90, 70), 'tile': (200, 120, 90),
-                   'plaster': (230, 220, 190), 'wood': (140, 90, 40), 'iron': (90, 100, 120), 'steel': (150, 180, 220),
+                   'plaster': (230, 220, 190), 'wood': (140, 90, 40), 'iron': (90, 100, 120), 'blackiron': (60, 60, 70), 'steel': (150, 180, 220),
                    'bronze': (200, 130, 60), 'gold': (240, 200, 40), 'silver': (230, 235, 245), 'rust': (170, 70, 30),
                    'cloth': (60, 160, 70), 'leather': (120, 70, 50), 'hide': (110, 150, 60), 'flesh': (240, 160, 150),
                    'bone': (240, 235, 200), 'hair': (90, 60, 140), 'earth': (110, 90, 60), 'foliage': (40, 120, 40),
@@ -670,6 +694,37 @@ def lost_paint(orig, out, inside, k):
     w = np.maximum(_smooth(f, 2, False), 1e-6)
     a, b = _smooth(a * f, 2, False) / w, _smooth(b * f, 2, False) / w
     return float((inside & (a > 0.004) & (b < 0.25 * a)).sum() / max(inside.sum(), 1))
+
+
+def black_over(orig, out, inside, k):
+    """The pieces' texels (1x, bool) black in out where the original has paint, averaged over about
+    3 texels: a face the model took for the background. Few of them are lost to lost_paint's share
+    (four bronze faces of the acid orb in the hand, 2.5 %, a hole in the model)."""
+    from imaging import _box, _lin, _smooth
+    a = _lin(orig[..., :3]) @ LUM3
+    b = _box(_lin(out[..., :3]) @ LUM3, k)[:a.shape[0], :a.shape[1]]
+    f = inside.astype(np.float64)
+    w = np.maximum(_smooth(f, 1, False), 1e-6)
+    a, b = _smooth(a * f, 1, False) / w, _smooth(b * f, 1, False) / w
+    return inside & (a > 0.01) & (b < 0.003) & (b < 0.2 * a)
+
+
+def put_back(orig, drawn, inside, k, seen=None):
+    """drawn (k times) with the original's own paint, upscaled, where the model left black over it
+    (black_over, a texel wider, a soft edge). seen: the image that says where, the drawing in
+    Raven's tone: the model's dark shading, which the tone lifts, is no lost face (patches of blur
+    on the crusader's studs). Returns it and how many texels were."""
+    from PIL import Image
+    from scipy import ndimage
+    gone = black_over(orig, drawn if seen is None else seen, inside, k)
+    n = int(gone.sum())
+    if not n:
+        return drawn, 0
+    H, W = drawn.shape[:2]
+    m = ndimage.binary_dilation(gone, iterations=1).astype(np.uint8) * 255
+    w = np.asarray(Image.fromarray(m).resize((W, H), Image.BILINEAR)).astype(np.float64)[..., None] / 255
+    big = np.asarray(Image.fromarray(orig).resize((W, H), Image.LANCZOS)).astype(np.float64)
+    return np.clip(np.round(drawn * (1 - w) + big * w), 0, 255).astype(np.uint8), n
 
 
 def piece_layout(orig, out, ids, k, min_texels=64):

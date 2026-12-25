@@ -473,7 +473,7 @@ def dark_fraction(rgb, q=0.2, mask=None):
 REDRAW_VERSION = '9.5.2'    # bump when a stage's output changes: a run then redoes what an older one made
 FINISH_VERSION = '9.5.4'    # bump when the last step's changes (unify): a run then rewrites textures only
 MIRROR_VERSION = 2          # skins.Atlas.mirror's: a change draws the skins with `mirror=` again
-SKIN_VERSION = '9.6.10'     # bump when a skin's own stages change (_draw_skin): the world's stay as they are
+SKIN_VERSION = '9.6.12'     # bump when a skin's own stages change (_draw_skin): the world's stay as they are
 
 SPECIAL_MAX = 0.05          # a texture mostly in the special row (rtex465, the water) is redrawn, not kept
 SKIN_SPECIAL_MAX = 0.3      # a skin's limit: the mana's runes are 5-8 % of it, the Purifier's glow 23 %
@@ -935,28 +935,39 @@ class Redraw:
         filled = skins.gutter(rgb, op1)
         big = light_guard(pipeline.pad(filled, m, False, even=True), big, SKIN_GUARD, inside=inside)
         lit = np.ascontiguousarray(big[m4:m4 + h4, m4:m4 + w4])
-        W = materials.weights(idx, len(values), k, False, guide=(lit.astype(np.float64) @ LUM) / 255.0)
+        a4m = np.where(op4, 255, 0).astype(np.uint8)
+        flat = materials.skin_values(values)
+        target, whole = materials.targets(rgb, isl_alpha, idx, flat)
+        floor, _ = materials.targets(rgb, isl_alpha, idx, flat, plain=True)
+        col, gw4 = skins.glow_layer(at, raven, special, k, keep) if special is not None else (None, None)
+
+        def toned(img, W):
+            # the albedo: the drawing in Raven's tone (skins.drawn_albedo, M97); no contrast (the world's
+            # 1.5 deepened every recess) and no albedo_ratio over 1 but a metal's (M75)
+            a = skins.drawn_albedo(filled, img, k, op4, full=p.get('tone') != 'limited', glow=gw4, mats=(materials.fill_holes(idx, False), W))
+            return materials.match(a, a4m, W, flat, target, whole, contrast=False, floor=floor)
+
+        def shares(img):
+            return materials.weights(idx, len(values), k, False, guide=(img.astype(np.float64) @ LUM) / 255.0)
+
+        W = shares(lit)
+        # faces the model took for the background, black in the finished tone too: the original's own paint (M98)
+        lit, gone = skins.put_back(filled, lit, op1, k, seen=toned(lit, W)[0])
+        if gone:
+            W = shares(lit)
         info = {'a_key': a_key, 'stage_key': stage_key, 'tier': tier, 'class': res.cls, 'size': [w4, h4], 'gen_size': [gw, gh],
                 'seconds': seconds, 'seed': seed, 'hero': None, 'materials': [n for i, n in enumerate(names) if W[i].any()],
-                'mirror': keep, 'pieces': len(at.islands), 'seams': len(at.seams())}
+                'mirror': keep, 'put_back': gone, 'pieces': len(at.islands), 'seams': len(at.seams())}
         r = max(4, min(h4, w4) // 12)
         if self.maps is None:
             self.maps = pipeline.Maps(os.path.join(self.comfy.home, 'models', 'pbrify'), models)
         normal = pipeline.finish_normal(self.maps.run('normal', lit, False), True)     # PBRify's are DirectX (M38)
         rough_raw = self.maps.run('roughness', lit, False)
         c, info['light_dir_before'], info['light_all_before'] = shading_fit(lit, normal, r, op4, False)
-        a4m = np.where(op4, 255, 0).astype(np.uint8)
-        # the albedo: the drawing in Raven's tone (skins.drawn_albedo, M97); no contrast (the world's
-        # 1.5 deepened every recess) and no albedo_ratio over 1 but a metal's (M75)
         info['drift_before'] = color_drift(filled, lit)
         unlit, c = take_light_out(lit, normal, r, self.front, op4, False)
         info['shade_fit'] = [round(float(v), 2) for v in c]
-        col, gw4 = skins.glow_layer(at, raven, special, k, keep) if special is not None else (None, None)
-        alb = skins.drawn_albedo(filled, unlit, k, op4, full=p.get('tone') != 'limited', glow=gw4)
-        flat = materials.skin_values(values)
-        target, whole = materials.targets(rgb, isl_alpha, idx, flat)
-        floor, _ = materials.targets(rgb, isl_alpha, idx, flat, plain=True)
-        alb, gains = materials.match(alb, a4m, W, flat, target, whole, contrast=False, floor=floor)
+        alb, gains = toned(unlit, W)
         info['gains'] = [round(g, 3) for i, g in enumerate(gains) if W[i].any()]
         info['target'] = whole
         if special is not None:

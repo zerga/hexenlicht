@@ -1,6 +1,7 @@
 """texpack selftest (story 5.8): the pipeline's pure functions and the manifest's
 resolution on synthetic data: no GPU, no game data, no models. Run with
 ComfyUI's Python: python selftest.py (exit 1 on a failure)."""
+import json
 import os
 import sys
 
@@ -1410,6 +1411,17 @@ lb[64:, 32:] = 0
 lin_ = np.ones((32, 32), bool)
 check('skins: lost_paint counts black over paint only', SK.lost_paint(lp, ld, lin_, 4) == 0 and SK.lost_paint(lp, (ld * 0.7).astype(np.uint8), lin_, 4) == 0
       and 0.3 < SK.lost_paint(lp, lb, lin_, 4) < 0.45, f'{SK.lost_paint(lp, lb, lin_, 4):.2f}')
+lp4, back = SK.put_back(lp, lb, lin_, 4)[0], SK.put_back(lp, lb, lin_, 4)[1]
+check('skins: put_back paints the black faces only', back > 200 and SK.black_over(lp, lp4, lin_, 4).sum() == 0 and (lp4[:48] == lb[:48]).all()
+      and abs(int(lp4[100, 100, 0]) - 120) <= 1 and SK.put_back(lp, ld, lin_, 4)[1] == 0
+      and SK.put_back(lp, lb, lin_, 4, seen=ld)[1] == 0, f'{back} {lp4[100, 100]}')
+# dark shading the tone lifts is no lost face: judged in the finished tone, not in the raw drawing
+sh = np.full((128, 128, 3), 120, np.uint8)
+sh[:, 64:] = 14
+flat_ = np.full((32, 32, 3), 120, np.uint8)
+st_ = SK.drawn_albedo(flat_, sh, 4, np.ones((128, 128), bool), full=True)
+check('skins: put_back leaves dark shading the tone lifts', SK.put_back(flat_, sh, lin_, 4)[1] > 200 and SK.put_back(flat_, sh, lin_, 4, seen=st_)[1] == 0
+      and SK.put_back(flat_, sh, lin_, 4, seen=st_)[0] is sh, f'{SK.put_back(flat_, sh, lin_, 4)[1]} {st_[64, 120]}')
 # a mirror pair: the same triangle at +y and -y, laid out as mirror images about x = 16
 pair = mdl([(0, 5, 0), (0, 10, 0), (0, 5, 10), (0, -5, 0), (0, -10, 0), (0, -5, 10)],
            [(0, 4, 2), (0, 10, 2), (0, 4, 12), (0, 27, 2), (0, 21, 2), (0, 27, 12)],
@@ -1463,6 +1475,19 @@ rune[rsp] = (0, 230, 0)
 rdraw = np.full((128, 128, 3), 40, np.uint8)
 rdraw[48:80, 56:72] = (90, 200, 110)
 rw = np.asarray(Image.fromarray(rsp.astype(np.uint8) * 255).resize((128, 128), Image.BILINEAR)) / 255.0
+# two materials in narrow bands: each its own colour, the drawing's grey over both
+bands = np.zeros((32, 32, 3), np.uint8)
+bands[:] = (120, 70, 30)
+bidx = np.zeros((32, 32), int)
+bidx[12:16] = 1
+bands[12:16] = (80, 80, 80)
+bW = np.stack([np.kron(bidx == i, np.ones((4, 4))) for i in range(2)])
+bgrey = np.full((128, 128, 3), 90, np.uint8)
+each = SK.drawn_albedo(bands, bgrey, 4, np.ones((128, 128), bool), full=True, mats=(bidx, bW)).astype(int)
+mixed = SK.drawn_albedo(bands, bgrey, 4, np.ones((128, 128), bool), full=True).astype(int)
+check('skins: drawn_albedo within each material keeps a narrow band\'s colour and its surroundings\'',
+      abs(each[56, 64] - 80).max() <= 3 and abs(each[40, 64] - (120, 70, 30)).max() <= 3 and np.ptp(mixed[56, 64]) > 20,
+      f'{each[56, 64]} {each[40, 64]} {mixed[56, 64]}')
 stone = SK.drawn_albedo(rune, rdraw, 4, ones, full=True, glow=rw)
 tinted = SK.drawn_albedo(rune, rdraw, 4, ones, full=True)
 rout = SK.drawn_glow(stone, rdraw, np.asarray(Image.fromarray(rune).resize((128, 128), Image.LANCZOS)), rw, 4)
@@ -1581,15 +1606,31 @@ with tempfile.TemporaryDirectory() as tmp:
 
     def another(im):        # its brightness turned round: another picture, no paint lost
         return np.where(inm[..., None], 60 + (255 - im) // 2, im).astype(np.uint8)
-    cases = [('.png', blacked, 'paint lost'), ('.png', another, 'another picture'), ('.png', out_px, 'gutter'), ('_n.png', out_px, 'gutter'), ('_orm.png', out_px, 'gutter'), ('_e.png', None, 'glowing texels without'),
+    cases = [('.png', blacked, 'paint lost'), ('.png', blacked, 'texels black where it has paint'), ('.png', another, 'another picture'), ('.png', out_px, 'gutter'), ('_n.png', out_px, 'gutter'), ('_orm.png', out_px, 'gutter'), ('_e.png', None, 'glowing texels without'),
              ('.mat', lambda m_: m_.replace('emissive', 'emission'), 'glowing texels without')]
+    limit_, V.SKIN_BLACK = V.SKIN_BLACK, 50       # half of this small skin is 78 texels
     silent = [(suf, want) for suf, ch, want in cases if not any(want in e_ for e_ in damaged(suf, ch))]
+    V.SKIN_BLACK = limit_
     check('verify: a skin\'s damaged gutter, glow and .mat fail', not silent, str(silent))
     _, _, (made_s2) = (None, None, rd_s.run(['models/fold.mdl_0']))
     check('redraw run: a skin\'s second run makes nothing', made_s2[0] == 0 and made_s2[2] == 0, str(made_s2))
+    # a large repair is noted, a small one not (the run's state read by verify's run)
+    sp_ = os.path.join(out, '.texpack', 'redraw.json')
+    was_ = open(sp_, 'rb').read()
+    said = []
+    for n_ in (V.SKIN_PUT_BACK + 1, V.SKIN_PUT_BACK):
+        st_n = json.loads(was_)
+        st_n['models/fold.mdl_0']['put_back'] = n_
+        with open(sp_, 'w', encoding='utf-8') as f:
+            json.dump(st_n, f)
+        with contextlib.redirect_stdout(_io.StringIO()) as o_:
+            V.run(ex, out, [ents_s['models/fold.mdl_0']], rd_s.res, pal9, classes, plan_s, rd_s.orig)
+        said.append('put back' in o_.getvalue())
+    open(sp_, 'wb').write(was_)
+    check('verify: a large put_back is a note', said == [True, False], str(said))
     # the colour's gain: full without a `tone`, TONE_GAIN with `tone=limited`
-    fulls, da_ = [], SK.drawn_albedo
-    SK.drawn_albedo = lambda *a_, **k_: (fulls.append(k_.get('full')), da_(*a_, **k_))[1]
+    fulls, da_ = {}, SK.drawn_albedo
+    SK.drawn_albedo = lambda *a_, **k_: (fulls.setdefault(n_, set()).add(k_.get('full')), da_(*a_, **k_))[1]
     try:
         for n_, o_ in enumerate(('', 'tone=limited')):
             rd_t = RD.Redraw(ex, os.path.join(tmp, f'pack_t{n_}'), classes, FakeComfy9(), P.load_export(ex), [dict(rows_s[0], overrides=o_)], {}, {}, pal9,
@@ -1598,7 +1639,7 @@ with tempfile.TemporaryDirectory() as tmp:
             rd_t.run(['models/fold.mdl_0'])
     finally:
         SK.drawn_albedo = da_
-    check('redraw run: a skin\'s colour is Raven\'s in full but with tone=limited', fulls == [True, False], str(fulls))
+    check('redraw run: a skin\'s colour is Raven\'s in full but with tone=limited', fulls == {0: {True}, 1: {False}}, str(fulls))
     # eyes= through the run and verify: a skin without the glowing row, one of its plain texels named
     ex_y, out_y = os.path.join(tmp, 'ex_y'), os.path.join(tmp, 'pack_y')
     os.makedirs(os.path.join(ex_y, 'textures', 'models'))
