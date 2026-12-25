@@ -33,8 +33,12 @@ with this program; if not, write to the Free Software Foundation, Inc.,
  *    in front of the eye, and where it is hit it is the pixel's surface with
  *    no effects over it (GL's depth range hack keeps it in front of walls
  *    and draws it after the particles); then everything else;
- *  - no back face culling: GL draws EF_SPECIAL_TRANS models two-sided, and
- *    one TLAS instance holds all alias models;
+ *  - no back face culling but for the weapon: GL draws EF_SPECIAL_TRANS
+ *    models two-sided, and one TLAS instance holds all alias models; 6.22:
+ *    the weapon's ray culls, as GL does (no weapon has that flag): the
+ *    spellbook's pages are two sides on the same vertices, which would be
+ *    hit at the same distance (a cutout weapon's instance turns culling
+ *    off, vk_accel.c);
  *  - threads past the fields' size (the dispatch is rounded up to 8x8
  *    workgroups) return at once;
  *  - no readback of the material and cluster under the crosshair (Quake
@@ -190,10 +194,10 @@ main()
 			cull_mask |= AS_FLAG_CUSTOM_SKY;
 
 		// Hexenlicht: the weapon first, from GL's near plane, then the rest;
-		// no back face culling (see the top)
+		// only the weapon's back faces culled (see the top)
 		Ray weapon_ray = ray;
 		weapon_ray.t_min = 4.0 / max(dot(ray.direction, global_ubo.invV[2].xyz), 1e-3);
-		trace_geometry_ray(weapon_ray, false, cull_mask & AS_FLAG_VIEWER_WEAPON);
+		trace_geometry_ray(weapon_ray, true, cull_mask & AS_FLAG_VIEWER_WEAPON);
 		weapon_hit = found_intersection(ray_payload_geometry);
 		if (!weapon_hit)
 			trace_geometry_ray(ray, false, cull_mask & ~AS_FLAG_VIEWER_WEAPON);
