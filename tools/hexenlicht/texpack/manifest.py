@@ -172,16 +172,22 @@ def resolve(stem, kind, rows, classes):
             params[k] = v
             continue
         # a skin's `pieces=18,19,20:cloth|21,24:bone`: pieces of its atlas (the numbers on its card)
-        # with a material over their ramps' (9.6)
+        # with a material over their ramps' (9.6); `18:marble|18:bronze@orange+amber`: only the texels
+        # of these ramps, a later part over an earlier (9.9)
         if k == 'pieces':
+            import labels       # it imports this module
             if kind != 'skin':
                 raise ValueError(f"{stem}: pieces= is a skin's")
             out = []
             for part in v.split('|'):
-                m = re.fullmatch(r'\s*(\d+(?:\s*,\s*\d+)*)\s*:\s*([a-z]+)\s*', part)
+                m = re.fullmatch(r'\s*(\d+(?:\s*,\s*\d+)*)\s*:\s*([a-z]+)\s*(?:@\s*([a-z]+(?:\s*\+\s*[a-z]+)*)\s*)?', part)
                 if not m:
-                    raise ValueError(f"{stem}: pieces={v}: pieces=<n>,<n>:<material>|<n>:<material>")
-                out.append((tuple(int(x) for x in m.group(1).split(',')), m.group(2)))
+                    raise ValueError(f"{stem}: pieces={v}: pieces=<n>,<n>:<material>|<n>:<material>@<ramp>+<ramp>")
+                only = tuple(x.strip() for x in m.group(3).split('+')) if m.group(3) else ()
+                bad = [x for x in only if x not in labels.RAMP_NAMES]
+                if bad:
+                    raise ValueError(f"{stem}: pieces=: no ramp '{bad[0]}' ({', '.join(labels.RAMP_NAMES)})")
+                out.append((tuple(int(x) for x in m.group(1).split(',')), m.group(2)) + ((only,) if only else ()))
             params[k] = tuple(out)
             continue
         # a skin's `eyes=110,80,120,81:127,137|...`: texels (a box x0,y0,x1,y1 on the atlas: palette

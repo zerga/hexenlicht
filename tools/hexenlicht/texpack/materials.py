@@ -77,17 +77,18 @@ def skin_values(values):
     return [v if v.get('reflectance', 0.0) > 0 else dict(v, albedo_ratio=1.0) for v in values]
 
 
-def piece_materials(idx, names, values, ids, pieces, tab, stem='', count=None):
+def piece_materials(idx, names, values, ids, pieces, tab, stem='', count=None, ramps=None):
     """A skin's `pieces=` (9.6): the pieces of its atlas named by number (skins.Atlas.ids, the
     numbers on its card), each with a material over what its ramps gave (the archer's black hood is
     painted in the ramps of his steel armour, so it came out bright steel). pieces: ((islands,
-    material), ...); count: how many the atlas has (some cover no texel). Returns idx, names and values as texel_materials'."""
+    material[, ramps]), ...), with ramps only the piece's texels of those (the acid orb's stone faces with
+    copper ribs, 9.9; ramps: labels.texel_ramps of the skin); count: how many the atlas has (some cover no texel). Returns idx, names and values as texel_materials'."""
     if not pieces:
         return idx, names, values
     idx, names, values = idx.copy(), list(names), list(values)
     n = int(ids.max()) + 1 if count is None else count
     seen = set(np.unique(ids).tolist())
-    for isl, mat in pieces:
+    for isl, mat, *only in pieces:
         bad = [i for i in isl if i >= n]
         if bad:
             raise ValueError(f"{stem}: pieces=: no piece {bad[0]} (its model's atlas has {n}, 0 to {n - 1})")
@@ -99,7 +100,14 @@ def piece_materials(idx, names, values, ids, pieces, tab, stem='', count=None):
         if mat not in names:
             names.append(mat)
             values.append(tab[mat])
-        idx[np.isin(ids, list(isl)) & (idx >= 0)] = names.index(mat)
+        here = np.isin(ids, list(isl)) & (idx >= 0)
+        if only:
+            if ramps is None:
+                raise ValueError(f"{stem}: pieces=: '{'+'.join(only[0])}' needs the palette (--data)")
+            here &= np.isin(ramps, [labels.RAMP_NAMES.index(r) for r in only[0]])
+            if not here.any():
+                raise ValueError(f"{stem}: pieces=: no texel of {'+'.join(only[0])} in {','.join(map(str, isl))}")
+        idx[here] = names.index(mat)
     return idx, names, values
 
 

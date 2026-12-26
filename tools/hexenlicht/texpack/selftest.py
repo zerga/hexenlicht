@@ -1516,9 +1516,9 @@ check('skin_special: eyes= takes the named colours in the named box, none found 
 # the manifest's skin keys
 srow = lambda o: [{'pattern': 'models/x.mdl_0', 'purpose': 'creature', 'tier': 'skin', 'class': 'skin', 'family': '', 'regions': '*=hide',  # noqa: E731
                    'description': 'a beast', 'overrides': o, 'source': 'claude'}]
-rs = M.resolve('models/x.mdl_0', 'skin', srow('mirror=-y;pieces=1,2:cloth|3:bone;glow=0.2;detail=hard;tone=limited;eyes=1,2,3,4:127,137|5,6,7,8:127'), classes)
+rs = M.resolve('models/x.mdl_0', 'skin', srow('mirror=-y;pieces=1,2:cloth|3:bone|3:bronze@orange+amber;glow=0.2;detail=hard;tone=limited;eyes=1,2,3,4:127,137|5,6,7,8:127'), classes)
 bad = []
-for o, kind in (('mirror=x', 'skin'), ('mirror=-y', 'world'), ('pieces=1:cloth', 'world'), ('pieces=a:cloth', 'skin'), ('glow=-1', 'skin'),
+for o, kind in (('mirror=x', 'skin'), ('mirror=-y', 'world'), ('pieces=1:cloth', 'world'), ('pieces=a:cloth', 'skin'), ('pieces=1:cloth@pink', 'skin'), ('glow=-1', 'skin'),
                 ('detail=soft', 'skin'), ('tone=limited', 'world'), ('tone=full', 'skin'), ('detail=flat', 'world'), ('eyes=1,2,3,4:127', 'world'), ('eyes=1,2,3,4:256', 'skin'), ('eyes=1:127', 'skin')):
     try:
         M.resolve('models/x.mdl_0', kind, srow(o), classes)
@@ -1526,10 +1526,16 @@ for o, kind in (('mirror=x', 'skin'), ('mirror=-y', 'world'), ('pieces=1:cloth',
     except ValueError:
         pass
 check('manifest: a skin\'s mirror=+y/-y, pieces=, glow=, detail=, tone= and eyes=, the wrong ones refused',
-      rs.params['mirror'] == '-y' and rs.params['pieces'] == (((1, 2), 'cloth'), ((3,), 'bone')) and rs.params['glow'] == 0.2
+      rs.params['mirror'] == '-y' and rs.params['pieces'] == (((1, 2), 'cloth'), ((3,), 'bone'), ((3,), 'bronze', ('orange', 'amber'))) and rs.params['glow'] == 0.2
       and rs.params['detail'] == 'hard' and rs.params['tone'] == 'limited'
       and rs.params['eyes'] == (((1, 2, 3, 4), (127, 137)), ((5, 6, 7, 8), (127,))) and not bad, str(bad))
 mt = MT2.table(classes)
+rp_ = np.where(np.arange(32)[None] % 2 == 0, 0, 6) * np.ones((16, 1), int)      # grey and orange columns
+ixr, nmr, _ = MT2.piece_materials(np.zeros((16, 32), np.int32), ['(class)'], [MT2.class_values(rs.params)], at.ids(1),
+                                  (((at.island_of[1],), 'marble'), ((at.island_of[1],), 'bronze', ('orange',))), mt, ramps=rp_)
+on_ = at.ids(1) == at.island_of[1]
+check('materials: pieces= with ramps: only their texels, the rest of the piece the earlier part\'s',
+      (ixr[on_ & (rp_ == 6)] == nmr.index('bronze')).all() and (ixr[on_ & (rp_ == 0)] == nmr.index('marble')).all() and (ixr[~on_] == 0).all())
 ix, nmz, vz = MT2.piece_materials(np.zeros((16, 32), np.int32), ['(class)'], [MT2.class_values(rs.params)], at.ids(1), ((tuple([at.island_of[1]]), 'cloth'),), mt)
 check('materials: a piece\'s material over its ramps\'', 'cloth' in nmz and (ix[at.ids(1) == at.island_of[1]] == nmz.index('cloth')).all()
       and (ix[at.ids(1) == at.island_of[0]] == 0).all())

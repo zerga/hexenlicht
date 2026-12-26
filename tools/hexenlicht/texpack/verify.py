@@ -22,6 +22,7 @@ import os
 import numpy as np
 from PIL import Image
 
+import labels
 import materials
 import pipeline
 from imaging import _blur
@@ -196,7 +197,8 @@ def check_redraw(ex, pack, entry, res, palette, tab, own=None, repeats=None, pic
         orig_a = np.where(inside, 255, 0).astype(np.uint8)      # the run's statistics: the pieces only
     idx, names, values = materials.texel_materials(orig_rgb, orig_a, palette, res.regions, p, tab)
     if atlas is not None:
-        idx, names, values = materials.piece_materials(idx, names, values, atlas.ids(1), p.get('pieces'), tab, entry.stem, len(atlas.islands))
+        idx, names, values = materials.piece_materials(idx, names, values, atlas.ids(1), p.get('pieces'), tab, entry.stem, len(atlas.islands),
+                                                       None if palette is None else labels.texel_ramps(orig_rgb, palette))
     # the run's weights followed its drawing's edges (the guided filter on the model's image):
     # the albedo's are the nearest the pack has
     W = materials.weights(idx, len(values), 4, wrap, guide=(rgb.astype(np.float64) @ pipeline.LUM) / 255.0)

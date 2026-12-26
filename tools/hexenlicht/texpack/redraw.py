@@ -47,6 +47,7 @@ import numpy as np  # noqa: E402
 from PIL import Image  # noqa: E402
 
 import groups  # noqa: E402
+import labels  # noqa: E402
 import manifest  # noqa: E402
 import materials  # noqa: E402
 import pipeline  # noqa: E402
@@ -895,7 +896,8 @@ class Redraw:
                            'seed': seed, 'size': [gw, gh], 'upscaler': models['upscaler'], 'wrap': False, 'pad': m,
                            'mirror': keep and [keep, geo, MIRROR_VERSION]})
         idx, names, values = materials.texel_materials(rgb, isl_alpha, self.palette, res.regions, p, self.mtab)
-        idx, names, values = materials.piece_materials(idx, names, values, at.ids(1), p.get('pieces'), self.mtab, stem, len(at.islands))
+        idx, names, values = materials.piece_materials(idx, names, values, at.ids(1), p.get('pieces'), self.mtab, stem, len(at.islands),
+                                                       None if self.palette is None else labels.texel_ramps(rgb, self.palette))
         special, share = skin_special(raven, op1, isl1, self.palette, p.get('eyes'), stem)
         glow = float(p.get('glow', GLOW))
         glowing = special is not None and glow > 0

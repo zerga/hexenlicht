@@ -101,13 +101,14 @@ the game's paks (mdlview.py's reader):
 - **The pieces** are the texels that count: the guards blur within them, the light's fit and
   the materials' statistics read them only. A row's `pieces=18,19,20,29:cloth|21,24,30,31:bone`
   gives pieces (their numbers on the piece card, below) a material over their ramps' (Raven
-  painted the archer's black hood in his steel armour's ramps).
+  painted the archer's black hood in his steel armour's ramps). `18:marble|18:bronze@orange+amber`
+  gives only a piece's texels of the ramps after the `@` (a ramp's name, not `black` or `*`); a later part goes over an earlier
+  (the held orbs: stone, copper and runes on one piece, 9.9).
 - **The albedo** (M97) is the drawing with its light taken out, its colour and brightness pulled
   to Raven's averages over 8 texels, each material's among its own, its highlights damped; no added contrast, and only metals
   brighter than Raven's. A row's `tone=limited` keeps that pull within 0.5 to 2 per channel, not
   0 to 4 (more of the drawing's own colour). Where the drawing is black over his paint (a face the
   model took for the background) his own paint is put back (M98; the state's `put_back`, in texels).
-  Black iron dithered with orange is one material, `blackiron`: an oxide, not brightened as a metal.
 - **The prompt**: a row's `detail=flat` (M98) draws with one that calls the skin a sheet of material samples, for one the
   model takes for a picture of the thing (a catapult drawn across the catapult's pieces),
   `detail=hard` draws with a prompt for polished stone and crystal (the usual one's leather and
