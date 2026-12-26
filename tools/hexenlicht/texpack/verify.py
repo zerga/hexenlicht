@@ -16,11 +16,13 @@ ranges (the light left in, the color drift, the layout kept); a set's shared tex
 in every map, a copy's files its source's. Since 9.5: liquids and lava fail too where their
 shapes moved, and a liquid's caustic pattern (6.16) against the original's is a note.
 """
+import json
 import os
 
 import numpy as np
 from PIL import Image
 
+import labels
 import materials
 import pipeline
 from imaging import _blur
@@ -49,6 +51,11 @@ SKIN_NORMAL_SEAM = 10.0
 # good ones under 5.5 %); and a skin's layout, under which it is
 # another picture (the broken ones that lost no paint 0.15; noise reads about 0.25)
 SKIN_LOST = 0.06
+# faces left black over Raven's paint (skins.black_over, in his texels): the acid orb's four 1,900 of 73,600
+SKIN_BLACK = 100
+# the original's texels a run put back (its state's `put_back`), a note over this: the drawing lost
+# that much, and what it drew elsewhere may be off too (the war rider's helmet on a bare leg)
+SKIN_PUT_BACK = 500
 SKIN_SHAPES = 0.2
 SKIN_PLAIN = 0.2
 
@@ -190,7 +197,8 @@ def check_redraw(ex, pack, entry, res, palette, tab, own=None, repeats=None, pic
         orig_a = np.where(inside, 255, 0).astype(np.uint8)      # the run's statistics: the pieces only
     idx, names, values = materials.texel_materials(orig_rgb, orig_a, palette, res.regions, p, tab)
     if atlas is not None:
-        idx, names, values = materials.piece_materials(idx, names, values, atlas.ids(1), p.get('pieces'), tab, entry.stem, len(atlas.islands))
+        idx, names, values = materials.piece_materials(idx, names, values, atlas.ids(1), p.get('pieces'), tab, entry.stem, len(atlas.islands),
+                                                       None if palette is None else labels.texel_ramps(orig_rgb, palette))
     # the run's weights followed its drawing's edges (the guided filter on the model's image):
     # the albedo's are the nearest the pack has
     W = materials.weights(idx, len(values), 4, wrap, guide=(rgb.astype(np.float64) @ pipeline.LUM) / 255.0)
@@ -284,6 +292,9 @@ def check_redraw(ex, pack, entry, res, palette, tab, own=None, repeats=None, pic
         lost = skins.lost_paint(bled, rgb, inside, 4)
         if lost > SKIN_LOST:
             errs.append(f'paint lost: {lost:.0%} of the pieces black where the original isn\'t')
+        gone = int(skins.black_over(bled, rgb, inside, 4).sum())
+        if gone > SKIN_BLACK:
+            errs.append(f'{gone} of the original\'s texels black where it has paint')
         skin_checks(base, p, atlas, orig_rgb, raven, inside, rgb, palette, errs, notes, bled, materials.fill_holes(idx, False), entry.stem)
     return errs, notes
 
@@ -490,6 +501,10 @@ def run(ex, pack, sel, resolved, palette=None, classes=None, plan=None, orig=Non
     n = 0
     report = load_report(pack)
     tab = materials.table(classes) if classes else {}
+    made = {}
+    if os.path.exists(os.path.join(pack, '.texpack', 'redraw.json')):
+        with open(os.path.join(pack, '.texpack', 'redraw.json'), encoding='utf-8') as f:
+            made = json.load(f)
     grp = groups_check(pack, plan, [e.stem for e in sel], orig, palette) if plan is not None else {}
     for e in sel:
         res = resolved[e.stem]
@@ -512,6 +527,9 @@ def run(ex, pack, sel, resolved, palette=None, classes=None, plan=None, orig=Non
                     picture = img[y:y + orig[r].shape[0], x:x + orig[r].shape[1]]
             errs, notes = check_redraw(ex, pack, e, res, palette, tab, own,
                                        plan.repeats(e.stem) if plan is not None and e.stem in plan.rep else None, picture, atlas)
+            back = (made.get(e.stem) or {}).get('put_back') or 0
+            if back > SKIN_PUT_BACK:
+                notes.append(f'{back} of the original\'s texels put back where the drawing was black')
         else:
             errs, notes = check(ex, pack, e, res)
         errs += grp.get(e.stem, [])

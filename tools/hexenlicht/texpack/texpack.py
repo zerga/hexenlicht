@@ -454,6 +454,7 @@ def pieces_cards(ex, sel, rows, classes, palette, data, out):
     numbered, the material each texel gets from its label (`pieces=` included), the model from four
     sides as drawn and by piece; a .txt beside it with the model's facts and the label."""
     import numpy as np
+    import labels
     import materials
     import mdlview
     import skins
@@ -469,7 +470,8 @@ def pieces_cards(ex, sel, rows, classes, palette, data, out):
         rgb, alpha = pipeline.read_png(os.path.join(ex, e.file))
         isl = np.where(at.mask(1) & ((alpha > 0) if alpha is not None else True), 255, 0).astype(np.uint8)
         idx, names, _ = materials.texel_materials(rgb, isl, palette, res.regions, res.params, tab)
-        idx, names, _ = materials.piece_materials(idx, names, list(range(len(names))), at.ids(1), res.params.get('pieces'), tab, e.stem, len(at.islands))
+        idx, names, _ = materials.piece_materials(idx, names, list(range(len(names))), at.ids(1), res.params.get('pieces'), tab, e.stem, len(at.islands),
+                                                  labels.texel_ramps(rgb, palette))
         base = f"{out}_{e.stem.replace('models/', '').replace('/', '_')}"
         at.m['name'] = e.stem
         skins.pieces_card(at.m, at, rgb, base + '.png', mats=(idx, names))
