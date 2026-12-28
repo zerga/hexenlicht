@@ -1404,6 +1404,50 @@ patched out, run with `-dedicated` on `utils/mapsrc/worldmix.map` (built with
 an empty `hex2full.wad`) and the repository's scripts compiled by `hcc`; a
 script speaks the network protocol as the people who join.
 
+## Bots that fight (11.5)
+
+In the game, or `hexenlicht.exe -dedicated 4 +map ravdm1` joined from `glh2.exe`:
+
+1. `bot_add`: the bot walks about, turns to you after a moment, attacks and
+   takes items it sees. `bot_info` says what each one does.
+2. `bot_skill 0` to `3`, or `bot_add paladin Zed 3`: from easy to expert the
+   bot reacts sooner and hits more often.
+3. Hide behind a wall: it looks where it last saw you, then gives up. Come from
+   behind: it doesn't notice until you hit it, then it turns to you.
+4. `coop 1`: bots stand still.
+
+Measured without the game window (Linux, as for 11.1, with commands that place
+players, give weapons and count damage; the frame cap removed), a flat room of
+2048 x 1280 units, bots of skill 3 with unlimited mana. Damage a second to a
+player standing / running to and fro (turning every 2 s), means over 50 to
+1200 units:
+
+| Class | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|
+| Paladin | 47 / 29 | 65 / 29 | 37 / 16 | 70 / 48 |
+| Crusader | 40 / 21 | 48 / 29 | 60 / 40 | 152 / 108 |
+| Necromancer | 30 / 14 | 63 / 39 | 49 / 32 | 46 / 41 |
+| Assassin | 33 / 20 | 39 / 9 | 51 / 16 | 34 / 20 |
+
+(the Crusader's and Assassin's weapon 3 against the one standing from 400 units
+only: nearer they used weapon 1). Duels of the same class with one skill level
+between them, six of 10 minutes each, kills of the lower / the higher:
+
+| Class | 0 and 1 | 1 and 2 | 2 and 3 |
+|---|---|---|---|
+| Paladin | 11 / 81 | 18 / 193 | 88 / 103 |
+| Crusader | 14 / 200 | 26 / 262 | 71 / 205 |
+| Necromancer | 24 / 107 | 60 / 190 | 60 / 154 |
+| Assassin | 16 / 50 | 37 / 99 | 42 / 108 |
+
+On ravdm1 to ravdm5 four bots of skill 1 kept moving (a bot stood still at most
+2 % of the time in a 10-minute match), but without routes they meet by chance:
+5 to 51 kills in 10 minutes.
+
+Known limits: with `teamplay` all bots are in the first team (they join
+without colours) and don't fight each other; a hard fight can still push a bot
+into lava, which it then leaves by the shortest way.
+
 ## Pixel regression (renderer refactors)
 
 1. Build the old code: `git worktree add --detach ..\hexenlicht-main <sha>`

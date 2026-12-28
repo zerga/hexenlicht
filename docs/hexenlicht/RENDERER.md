@@ -4109,10 +4109,22 @@ overlay, and a measuring mode.
 - **Bots** (`sv_bot.c`, 11.1, DECISIONS N1–N4; not the renderer): a bot is a
   `client_t` with `bot` set and no `netconnection`. `SV_RunClients` calls
   `SV_BotThink` instead of reading its messages (sign-on, view angles,
-  buttons, light level, respawn after 2 s), `SV_SendClientMessages` calls
+  light level, respawn), `SV_SendClientMessages` calls
   `SV_BotDiscardMessages` instead of sending, `SV_CheckForNewClients` calls
   `SV_BotYieldSlot` when no slot is free for a person. Code that reads a
   client's `netconnection` must check `bot` first.
+- **How bots play** (`sv_botmind.c`, 11.5, DECISIONS N5–N8; deathmatch only):
+  `SV_BotThink` calls `BotMind_Think` for a living bot, which writes the view
+  angles, movement, buttons and impulse a person's client would send.
+  Decisions (enemy, weapon, item, direction) are taken every 0.1 s, view and
+  buttons every frame, by `sv.time`. Tables at the top hold the skills, the
+  weapons by class, their order by distance and the items' values. A new
+  direction is tested with the player's box (`Bot_WalkDist`: steps, ledges,
+  lava); routes don't exist yet. Line traces go through `Bot_TraceLine`:
+  `SV_Move` with a player's `hull` set would use the player's box for the
+  walls. The client applies `hasted` to its movement, so the bot does too;
+  `W_ChangeWeapon` ignores the impulse while an attack is going on, so it is
+  repeated until `weapon` changes.
 - **Upstream files Hexenlicht modifies** (all `#if defined(HEXENLICHT)`) are
   listed in [UPSTREAM.md](UPSTREAM.md#conflict-hot-spots); add to that list
   when a change touches another one.
@@ -4180,5 +4192,6 @@ overlay, and a measuring mode.
 | `vk_editlight select [x y z\|none]`, `vk_editlight <changes>`, `add`, `reset`, `save`, `help` | the light at the crosshair or by entity origin; `off`, `on`, `level n\|*f`, `scale f\|*f`, `color r g b`, `style n`, `origin x y z\|eye\|cursor`, `move dx dy dz`; a new light at the eye; the map's own light again; the map file into the game folder |
 | `r_dlights 0/1`, `gl_colored_dynamic_lights 0/1`, `gl_extra_dynamic_lights 0/1` | the game's dynamic lights off/on (1); their colors (HoT's option, 1 since 6.8, 0 as in HoT from 4.9) and the client's extra projectile lights (0 as in HoT: they count for gameplay; the renderer makes its own; see [Lights](#lights-vk_lightc)) |
 | `r_darklights 0/1`, `vk_darkplaces [n] [threshold]` | GL's dark lights (the invincible Necromancer) darken the world (1; 4.10, see [Darkness](#darkness-shadersdarknessglsl)); the map's dark places where an item or monster stands, with a point to go to (a local game; see [Calibration](#calibration-vk_calibc)) |
-| `bot_add [class] [name]`, `bot_remove [name\|all]` | 11.1: adds a bot to a multiplayer game on this computer (the class by name or number or `random`, the default); removes it, without a name the one that joined last (see [Other](#other)) |
+| `bot_add [class] [name] [skill]`, `bot_remove [name\|all]` | 11.1: adds a bot to a multiplayer game on this computer (the class by name or number or `random`, the default; the skill 0–3, else `bot_skill`'s); removes it, without a name the one that joined last (see [Other](#other)) |
+| `bot_skill 0..3`, `bot_info` | 11.5: how well bots play, 0 easy, 1 normal (default), 2 hard, 3 expert, at once for all added without a skill of their own; what each bot is doing, its weapon, health and mana |
 | `vk_reload_shaders` | rebuild pipelines from the SPIR-V on disk |

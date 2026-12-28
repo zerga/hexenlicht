@@ -4,8 +4,8 @@
  * set and no netconnection. The game scripts see an ordinary player: the
  * bot signs on with the same commands as a person's client (name,
  * playerclass, spawn, begin), after joining and again on every new level.
- * Until later stories give it a mind it stands where it spawned; killed,
- * it respawns after a moment.
+ * What it does then is sv_botmind.c's (11.5); killed, it respawns after a
+ * moment.
  *
  * What the server does with a person's connection is done here instead:
  *  - SV_BotThink stands for the messages read from the client. It writes
@@ -15,7 +15,7 @@
  * net_activeconnections counts people only, so that a person is let in
  * while bots fill the server: SV_BotYieldSlot then removes a bot.
  *
- * Commands: bot_add [class] [name], bot_remove [name|all].
+ * Commands: bot_add [class] [name] [skill], bot_remove [name|all], bot_info.
  *
  * Copyright (C) 2026  Hexenlicht contributors
  *
@@ -32,8 +32,8 @@
  */
 
 #include "quakedef.h"
+#include "sv_botmind.h"
 
-#define	RESPAWN_DELAY	2.0	/* seconds a killed bot lies before it respawns */
 #define	BOT_LIGHT_LEVEL	128	/* what a client would report; 0 would hide an assassin
 				 * anywhere (specials.hc), the scripts use 128 too */
 #define	BOT_NAME_LEN	16	/* with the 0: Host_Name_f cuts names to 15 */
@@ -87,6 +87,8 @@ void SV_BotDiscardMessages (client_t *client)
 	SZ_Clear (&client->datagram);
 	client->last_message = realtime;
 	client->sendsignon = false;
+	if (client->spawned)
+		BotMind_Hurt (client - svs.clients);
 /* SV_WriteClientdataToMessage clears these once they are sent */
 	client->edict->v.dmg_take = 0;
 	client->edict->v.dmg_save = 0;
@@ -110,8 +112,14 @@ void SV_BotForgetAll (void)
  * ends it, and so does a player who joins (ClientConnect). Both are for people. */
 static qboolean Bot_Intermission (void)
 {
-	const float	*running = PR_FindGlobalFloat ("intermission_running");
+	static const float	*running;
+	static int		looked = -1;
 
+	if (looked != host_framecount)
+	{	/* a search through all of the scripts' globals: once a frame, not once a bot */
+		running = PR_FindGlobalFloat ("intermission_running");
+		looked = host_framecount;
+	}
 	return running && *running;
 }
 
@@ -130,13 +138,17 @@ static void Bot_Signon (void)
 	Cmd_ExecuteString ("spawn\n", src_client);
 	Cmd_ExecuteString ("begin\n", src_client);
 
+	if (host_client->spawned)
+		BotMind_Spawn (host_client - svs.clients);
+
 	sv.paused = paused;	/* "spawn" ends a pause without telling the clients */
 }
 
 /* Called for host_client (sv_player) in place of reading its messages */
 void SV_BotThink (void)
 {
-	bot_t		*bot = &bots[host_client - svs.clients];
+	int		slot = host_client - svs.clients;
+	bot_t		*bot = &bots[slot];
 	entvars_t	*v = &sv_player->v;
 
 	if (!host_client->spawned)
@@ -151,6 +163,7 @@ void SV_BotThink (void)
 	memset (&host_client->cmd, 0, sizeof(host_client->cmd));
 	v->button0 = 0;
 	v->button2 = 0;
+	v->impulse = 0;
 	v->light_level = BOT_LIGHT_LEVEL;
 
 /* the scripts turned the player (spawn, teleporter): a client takes the angles over */
@@ -162,10 +175,18 @@ void SV_BotThink (void)
 
 /* PlayerDeathThink waits for the buttons to be up, then for one to go down */
 	if (v->health > 0 || v->deadflag == DEAD_NO)
-		bot->dead_time = 0;
+	{
+		if (bot->dead_time)
+		{
+			bot->dead_time = 0;
+			BotMind_Spawn (slot);
+		}
+		if (!Bot_Intermission ())
+			BotMind_Think (slot);
+	}
 	else if (!bot->dead_time)
 		bot->dead_time = sv.time;
-	else if (v->deadflag > DEAD_DEAD && sv.time - bot->dead_time >= RESPAWN_DELAY && !Bot_Intermission ())
+	else if (v->deadflag > DEAD_DEAD && sv.time - bot->dead_time >= BotMind_RespawnDelay (slot) && !Bot_Intermission ())
 		v->button0 = 1;
 }
 
@@ -273,7 +294,7 @@ static void Bot_PickName (char *name, size_t size)
 }
 
 /* As SV_ConnectClient, without a connection; the bot signs on in SV_BotThink */
-static void Bot_Connect (int slot, int playerclass, const char *name)
+static void Bot_Connect (int slot, int playerclass, const char *name, int skill)
 {
 	client_t	*client = &svs.clients[slot];
 
@@ -294,11 +315,12 @@ static void Bot_Connect (int slot, int playerclass, const char *name)
 
 	bots[slot].connect_time = Sys_DoubleTime ();
 	bots[slot].dead_time = 0;
+	BotMind_Join (slot, skill);
 }
 
 static void Bot_Add_f (void)
 {
-	int		slot, playerclass;
+	int		slot, playerclass, skill = -1;
 	char		name[BOT_NAME_LEN];
 
 	if (!sv.active || svs.maxclients < 2)
@@ -306,9 +328,10 @@ static void Bot_Add_f (void)
 		Con_Printf ("bot_add needs a multiplayer game on this computer (maxplayers 2 or more)\n");
 		return;
 	}
-	if (Cmd_Argc () > 3)
+	if (Cmd_Argc () > 4)
 	{
-		Con_Printf ("bot_add [class] [name]: the class by name or number, or \"random\"\n");
+		Con_Printf ("bot_add [class] [name] [skill]: the class by name or number, or \"random\";\n"
+				"the skill 0 (easy) to 3 (expert), without it that of bot_skill\n");
 		return;
 	}
 
@@ -329,7 +352,19 @@ static void Bot_Add_f (void)
 		}
 	}
 
-	if (Cmd_Argc () == 3)
+	if (Cmd_Argc () == 4)
+	{
+		const char	*word = Cmd_Argv(3);
+
+		if (word[0] < '0' || word[0] >= '0' + NUM_BOT_SKILLS || word[1])
+		{
+			Con_Printf ("bot_add: the skill is 0 to %i\n", NUM_BOT_SKILLS - 1);
+			return;
+		}
+		skill = word[0] - '0';
+	}
+
+	if (Cmd_Argc () >= 3)
 	{
 		q_strlcpy (name, Cmd_Argv(2), sizeof(name));
 		if (!name[0] || strpbrk (name, "{}\"\\"))
@@ -358,7 +393,7 @@ static void Bot_Add_f (void)
 		return;
 	}
 
-	Bot_Connect (slot, playerclass, name);
+	Bot_Connect (slot, playerclass, name, skill);
 	Con_Printf ("%s the %s joins\n", name, ClassNames[playerclass - 1]);
 }
 
@@ -410,8 +445,26 @@ static void Bot_Remove_f (void)
 	}
 }
 
+static void Bot_Info_f (void)
+{
+	int		i;
+
+	if (!sv.active || !SV_BotCount ())
+	{
+		Con_Printf ("bot_info: there are no bots\n");
+		return;
+	}
+	for (i = 0; i < svs.maxclients; i++)
+	{
+		if (svs.clients[i].active && svs.clients[i].bot && svs.clients[i].spawned)
+			BotMind_Print (i);
+	}
+}
+
 void SV_BotInit (void)
 {
+	BotMind_Init ();
+	Cmd_AddCommand ("bot_info", Bot_Info_f);
 	Cmd_AddCommand ("bot_add", Bot_Add_f);
 	Cmd_AddCommand ("bot_remove", Bot_Remove_f);
 }
