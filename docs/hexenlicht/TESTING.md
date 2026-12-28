@@ -1457,6 +1457,10 @@ set game time and ends with `PASS` or `FAIL` (exit code 0 or 1):
   changed, a missing bot, an unknown command, a buffer overflow or a server
   that doesn't quit, and prints the log's lines (with a script error's call
   stack). Don't go by the server's exit code: it is 0 when the map is missing.
+- Nothing ends the match early: no time or frag limit, and `noexit 1` kills a
+  bot that walks into an exit. The scoreboard after a level only goes away
+  when a person presses a button, so a run whose bots stand there at the end
+  fails (retail `progs.dat` may not know `noexit`).
 - The server listens on 127.0.0.1 only, so nobody joins from the network.
 
 ## Config safety

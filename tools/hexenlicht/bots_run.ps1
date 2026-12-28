@@ -30,11 +30,12 @@ $Data = (Resolve-Path $Data).Path
 # The match: a wait is one frame, so 1200 of them are a minute at 0.05 s.
 $tick = if ($RealTime) { '0.05' } else { '0.014' }	# 0.014: just over the engine's shortest frame, 1/72 s
 $w = @('wait') * 10 -join ';'
-$cfg = @("sys_ticrate $tick", 'host_framerate 0.05', 'coop 0', 'deathmatch 1', 'timelimit 0', 'fraglimit 0',
+$cfg = @("sys_ticrate $tick", 'host_framerate 0.05', 'coop 0', 'deathmatch 1', 'timelimit 0', 'fraglimit 0', 'noexit 1',
 	"alias br10 `"$w`"", "alias br100 `"$(@('br10') * 10 -join ';')`"", "alias brmin `"$(@('br100') * 12 -join ';')`"",
 	"map $Map", 'br10')
 $cfg += @('bot_add', 'br10') * $Bots
 $cfg += @('brmin') * $Minutes
+if ($Bots) { $cfg += "edict $Slots" }	# the first bot's fields: bots take the last slots first
 $cfg += @('status', 'echo BOTS_RUN END', 'quit')
 $cfgFile = Join-Path $Data 'data1\bots_run.cfg'
 $logFile = Join-Path $Data 'debug_h2.log'
@@ -73,6 +74,12 @@ $players = if ($status) { @($log[($status - 1)..($log.Count - 1)] -match '^#\d+\
 if ($mapAtEnd -ne $Map) { $problems += "the map at the end is $mapAtEnd, not $Map" }
 if ($log -match '^Unknown command "bot_add"') { $problems += 'this build has no bots (no bot_add command)' }
 elseif ($players -ne $Bots) { $problems += "$players players at the end, not $Bots" }
+# The scoreboard after a level stays until a person's button ends it, so bots
+# alone would idle there: it freezes the players (movetype 0, not printed).
+$edict = ($log | Select-String -Pattern '^EDICT ' | Select-Object -Last 1).LineNumber
+if ($Bots -and $players -and $edict -and $status -and -not ($log[$edict..($status - 1)] -match '^movetype ')) {
+	$problems += 'the match ended early: the players are on the scoreboard'
+}
 $errors = @($log -match "FATAL ERROR|Host_Error|^Couldn't spawn server|^couldn't exec|^Unknown command|: overflow")
 $warnings = @($log -match '^warning')
 
