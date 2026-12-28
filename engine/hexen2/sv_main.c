@@ -130,6 +130,9 @@ void SV_Init (void)
 		return; /* silence compiler */
 	}
 	Sys_Printf ("Server using protocol %i (%s)\n", sv_protocol, p);
+#if defined(HEXENLICHT)
+	HL_InitNav ();
+#endif
 }
 
 void SV_Edicts (const char *Name)

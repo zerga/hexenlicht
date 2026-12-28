@@ -27,6 +27,7 @@ or `Hexenlicht-data` next to the repository.
 | `tga_checkerboard.ps1` | averages screenshots of a paused frame and scores a fine checkerboard (unresolved checkerboard fields) per block, with a heat map |
 | `ubo_layout_check.ps1` | checks every global UBO member's C offset against glslang's reflection |
 | `pak_entities.ps1` | lists entities of a classname pattern per map in the paks |
+| `navcheck/` | `navcheck.c`, built as `navcheck.exe`: a bot's routes through a `.bsp` file without the game; `make_navtest.py` writes a test map of our own (11.3) |
 | `pak_bsp.ps1` | extracts the paks' maps (`.bsp`) into a folder |
 | `tex_names.ps1` | the maps' world textures under the material spec's names: the names whose pixels differ between maps, with their `~<crc>` qualifiers (5.1, [MATERIALS.md](../../docs/hexenlicht/MATERIALS.md)) |
 | `imagefile_set.ps1`, `imagefile_compare.ps1` | the image file loader's test set (generated images in every PNG, TGA, DDS and KTX2 kind it reads, files it must refuse, test scripts; made with texconv) and the comparison of its screenshots with the files (5.2) |
