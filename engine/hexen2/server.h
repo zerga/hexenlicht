@@ -129,7 +129,21 @@ typedef struct client_s
 
 // mission pack, objectives strings
 	unsigned int	info_mask, info_mask2;
+#if defined(HEXENLICHT)
+	qboolean	bot;		// no netconnection: hexenlicht/sv_bot.c
+#endif
 } client_t;
+
+#if defined(HEXENLICHT)
+/* bots: engine/hexenlicht/sv_bot.c */
+void SV_BotInit (void);
+void SV_BotThink (void);
+void SV_BotDiscardMessages (client_t *client);
+void SV_BotForgetAll (void);
+int SV_BotYieldSlot (void);
+int SV_BotCount (void);
+double SV_BotConnectTime (const client_t *client);
+#endif
 
 
 //=============================================================================

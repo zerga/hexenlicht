@@ -327,6 +327,7 @@ add_executable(hexenlicht WIN32
 	${HEXENLICHT_DIR}/r_scene.c
 	${HEXENLICHT_DIR}/r_light.c
 	${HEXENLICHT_DIR}/cl_demoangles.c
+	${HEXENLICHT_DIR}/sv_bot.c
 	${HEXENLICHT_DIR}/hexenlicht.manifest	# per-monitor DPI awareness
 	${H2_WIN32_RC}
 )

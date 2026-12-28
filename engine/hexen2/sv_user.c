@@ -823,6 +823,11 @@ void SV_RunClients (void)
 
 		sv_player = host_client->edict;
 
+#if defined(HEXENLICHT)
+		if (host_client->bot)
+			SV_BotThink ();
+		else
+#endif
 		if (!SV_ReadClientMessage ())
 		{
 			SV_DropClient (false);	// client misbehaved...

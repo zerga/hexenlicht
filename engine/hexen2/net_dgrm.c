@@ -942,8 +942,20 @@ static qsocket_t *_Datagram_CheckNewConnections (void)
 		MSG_WriteString(&net_message, client->name);
 		MSG_WriteLong(&net_message, client->colors);
 		MSG_WriteLong(&net_message, (int)client->edict->v.frags);
+#if defined(HEXENLICHT)
+		if (client->bot)
+		{
+			MSG_WriteLong(&net_message, (int)(net_time - SV_BotConnectTime (client)));
+			MSG_WriteString(&net_message, "bot");
+		}
+		else
+		{
+#endif
 		MSG_WriteLong(&net_message, (int)(net_time - client->netconnection->connecttime));
 		MSG_WriteString(&net_message, client->netconnection->address);
+#if defined(HEXENLICHT)
+		}
+#endif
 		*((int *)net_message.data) = BigLong(NETFLAG_CTL | (net_message.cursize & NETFLAG_LENGTH_MASK));
 		dfunc.Write (acceptsock, net_message.data, net_message.cursize, &clientaddr);
 		SZ_Clear(&net_message);
