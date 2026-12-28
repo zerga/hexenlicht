@@ -40,6 +40,7 @@ within 20 units that can be walked to straight.
 | Teleporters | a link to where the player comes to rest after being pushed out of the destination; the leg says how the trigger is entered (walk, jump, fall, swim) and where |
 | Doors | don't block; the link names the door and how it opens: by touch, by a shot, or by a button or trigger to be used first, whose `delay` and the door's own sliding time decide when it can be passed. One that needs a puzzle piece stays shut |
 | Breakables | as doors, by a shot |
+| Trapdoors, breakable floors | floor while shut, and a fall through once open. Not floor: a door that opens by touch, or by a trigger lying on it |
 | Lifts | `func_plat`, `func_newplat`, and a `func_door` whose top is a floor at both ends: a ride between the ends; away from its rest it is boarded only while its button holds it there. One that rests up is no floor to walk across once it was called, or if it goes down by touch |
 | Statues, barrels | in the way, from the running server's entities. `navcheck` doesn't know their sizes and ignores them |
 | `trigger_hurt`, `trigger_push`, `trigger_changelevel` | never entered |
@@ -58,4 +59,6 @@ each button used where that is soonest or at the point nearest to its door.
 - Monsters, other players, and which places are dangerous.
 - A class's differences (speed, the Paladin's swimming) and power-ups.
 - Things that change during the game: a breakable already broken, a lift
-  left at its other end.
+  left at its other end. The search remembers only the last button, so a
+  trapdoor opened for good by an earlier one counts as shut again.
+- Items on a crate too high to climb: they stay up there when it breaks.

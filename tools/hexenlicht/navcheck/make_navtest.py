@@ -3,7 +3,8 @@
 a row of rooms along x, each entered from the one before.
 
     0 start | 1 door by touch | 2 door by button | 3 func_plat | 4 lava gap
-    | 5 pool | 6 breakable | 7 lift by button | 8 teleporter | 9 out of reach
+    | 5 pool | 6 breakable | 7 lift by button | 8 trapdoor by
+    button, teleporters | 9 out of reach
 
     python3 make_navtest.py navtest.map
 """
@@ -90,8 +91,16 @@ floor(X[7] + 256, X[8], 192)
 ent("func_door", box(X[7] + 160, -48, 176, X[7] + 256, 48, 192), angle=-2, lip=-48, targetname="lift7", speed=50, wait=3)
 ent("func_button", box(X[7] + 60, Y1 - 8, 144, X[7] + 92, Y1, 176), target="lift7", angle=90)
 ent("item_armor_breastplate", origin=f"{X[7] + 330} 0 208")
-wall(X[8], 192, 288)                            # 8: a teleporter back to the start
-floor(X[8], X[9], 192)
+wall(X[8], 192, 288)                            # 8: a pit under a trapdoor, teleporters back to the start
+floor(X[8], X[8] + 60, 192)
+floor(X[8] + 220, X[9], 192)
+brushes += [box(X[8] + 60, Y0, -256, X[8] + 220, -48, 192), box(X[8] + 60, 48, -256, X[8] + 220, Y1, 192),
+            box(X[8] + 60, -48, -256, X[8] + 220, 48, 64)]
+ent("func_door", box(X[8] + 60, -48, 180, X[8] + 220, 48, 192), angle=0, targetname="d8", wait=3)
+ent("func_button", box(X[8] + 124, Y1 - 8, 208, X[8] + 156, Y1, 240), target="d8", angle=90)
+ent("art_haste", origin=f"{X[8] + 140} 0 208")
+ent("art_fly", origin=f"{X[8] + 90} 0 80")
+ent("trigger_teleport", box(X[8] + 180, -48, 64, X[8] + 220, 48, 128), target="t8")
 ent("trigger_teleport", box(X[8] + 300, Y1 - 48, 192, X[8] + 348, Y1, 288), target="t8")
 ent("info_teleport_destination", origin="200 0 8", targetname="t8")
 brushes.append(box(X[9], Y0, -256, X[9] + T, Y1, H))    # 9: walled off

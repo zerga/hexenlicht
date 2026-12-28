@@ -1388,6 +1388,11 @@ route. Look at each one listed: some places need a crouch or are touched
 only in passing. On Linux: `gcc -O2 -Iengine/hexenlicht -o navcheck
 tools/hexenlicht/navcheck/navcheck.c engine/hexenlicht/nav_gen.c -lm`.
 
+Known on Raven's maps: `ravdm2` to `ravdm5` list nothing, `ravdm1` only
+`art_tomeofpower`, which lies under lava. The campaign's maps list up to 187:
+puzzle doors are never opened, the rest isn't sorted. `egypt5`'s spawn#8 is
+inside a wall, `meso6`'s spawn#11 has no floor found either (not looked into).
+
 Two maps need no game data. `qbsp` (`utils/qbsp`) wants the `.wad` the map
 names; one of 12 bytes, `WAD2` and the numbers 0 and 12, will do:
 
@@ -1405,6 +1410,9 @@ names; one of 12 bytes, `WAD2` and the numbers 0 and 12, will do:
       navcheck navtest.bsp route item_armor_amulet item_armor_bracer swim "climb out"
       navcheck navtest.bsp route spawn item_armor_helmet breakable_brush
       navcheck navtest.bsp route spawn item_armor_breastplate "onto func_door" "ride func_door"
+      navcheck navtest.bsp route spawn art_haste
+      navcheck navtest.bsp route spawn art_fly "use func_button" "fall by way of func_door"
+      navcheck navtest.bsp route art_fly spawn teleport
       navcheck navtest.bsp route item_armor_breastplate spawn teleport
 
 In the game: `deathmatch 1`, `map ravdm1`, `nav_check`, then `nav_show here

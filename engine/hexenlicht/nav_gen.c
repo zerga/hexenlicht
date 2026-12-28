@@ -109,6 +109,7 @@ typedef struct
 	int		returns;	/* a lift goes back to its rest by itself */
 	int		comes;		/* a lift that moves all the time */
 	int		up;		/* the other end is the higher one */
+	int		gives_way;	/* a door that opens under whoever steps on it */
 } mover_t;
 
 typedef struct
@@ -123,7 +124,7 @@ typedef struct
 	float	pos[3];
 	int	wet;			/* water to the waist */
 	int	ground;
-	int	rest_on;		/* the lift under it at its rest, -1 = none */
+	int	rest_on;		/* the lift, door or breakable under it at its rest, -1 = none */
 	int	mover;			/* on this lift away from its rest, -1 = no */
 	int	links, next_hash;
 	int	expanded;
@@ -141,6 +142,8 @@ typedef struct
 } link_t_;
 
 typedef struct { int act, next; } actuse_t;
+
+#define ALL_OPEN	-2
 
 /* the lift that isn't at its rest for a trace: -1 = all at rest */
 typedef struct { int mover; } config_t;
@@ -182,6 +185,7 @@ static struct
 	int		danger[MAX_ENTS], num_danger;	/* entities: volumes to stay out of */
 	int		teleports[MAX_ENTS], num_teleports;
 	unsigned char	liquid[LIQUID_COLUMNS][LIQUID_COLUMNS];	/* columns with a liquid in them */
+	int		through;	/* a trapdoor that is open for the traces, -1 = none, or ALL_OPEN */
 	int		full;		/* ran out of points */
 	int		ignored;	/* trains, crushers, pushes: not looked at */
 } nav;
@@ -483,7 +487,18 @@ static void Trace (const config_t *cfg, const float *a, const float *b, nav_trac
 		const mover_t	*m = &nav.movers[i];
 
 		if (m->kind == MOVER_DOOR || m->kind == MOVER_BREAK)
+		{	/* never in the way, a link names it; but shut it is a floor:
+			 * a trapdoor. Not in water, which has none */
+			if (a[2] <= b[2] || m->gives_way || nav.through == ALL_OPEN || (nav.through >= 0 && m->group == nav.movers[nav.through].group))
+				continue;
+			TraceMover (m, 0, a, b, &t);
+			if (!t.startsolid && t.fraction < tr->fraction && t.normal[2] > 0.7f)
+			{
+				*tr = t;
+				*hit = i;
+			}
 			continue;
+		}
 		TraceMover (m, i == cfg->mover, a, b, &t);
 		solid |= t.startsolid;
 		if (t.fraction < tr->fraction)
@@ -651,6 +666,23 @@ static int DropToFloor (const config_t *cfg, const float *p, float depth, float 
 	return 1;
 }
 
+/* the floor under a spawn point or another place, however high it is. With a
+ * low ceiling the box may start a little in it; the game's players come down
+ * there all the same */
+static int FloorUnder (const config_t *cfg, const float *pos, float *out)
+{
+	float	p[3];
+	int	floor, i;
+
+	for (i = 0; i <= 4; i++)
+	{
+		Set (p, pos[0], pos[1], pos[2] - i);
+		if (DropToFloor (cfg, p, 4096, out, &floor))
+			return 1;
+	}
+	return 0;
+}
+
 
 /* ==========================================================================
  * Moves
@@ -676,6 +708,12 @@ static void StartMove (move_t *m, const float *from)
 	memset (m, 0, sizeof(*m));
 	m->door = m->floor = m->tele = -1;
 	Copy (from, m->pos);
+}
+
+/* is the mover a floor that goes away when it opens? */
+static int Trapdoor (int mover)
+{
+	return mover >= 0 && (nav.movers[mover].kind == MOVER_DOOR || nav.movers[mover].kind == MOVER_BREAK) && nav.movers[mover].opens != OPEN_NEVER;
 }
 
 /* walking from a point toward another, at most to it. END_LEDGE: pos is the
@@ -715,6 +753,23 @@ static void Walk (const config_t *cfg, const float *from, const float *to, move_
 			if (t.startsolid || t.fraction < 1)
 				return;
 			Copy (next, best);
+		}
+		if (DoorBetween (m->pos, best) >= 0)
+		{	/* up onto a raised trapdoor or a low crate? */
+			Set (up, m->pos[0], m->pos[1], m->pos[2] + STEP);
+			Trace (cfg, m->pos, up, &t, &hit);
+			if (t.fraction == 1)
+			{
+				Set (next, up[0] + dir[0] * d, up[1] + dir[1] * d, up[2]);
+				Trace (cfg, up, next, &t, &hit);
+				if (t.fraction == 1 && DropToFloor (cfg, next, STEP, down, &hit) && Trapdoor (hit) && !Deadly (down))
+				{
+					Copy (down, m->pos);
+					m->floor = hit;
+					left -= d;
+					continue;
+				}
+			}
 		}
 		if (!PassDoor (m, m->pos, best))
 			return;
@@ -837,7 +892,10 @@ static void Swim (const config_t *cfg, const float *from, const float *to, move_
 	int		hit, i, steps;
 
 	StartMove (m, from);
+	i = nav.through;
+	nav.through = ALL_OPEN;
 	Trace (cfg, from, to, &t, &hit);
+	nav.through = i;
 	if (t.startsolid)
 		return;
 	steps = (int) (Dist (from, t.endpos) / 4.0f) + 1;
@@ -940,7 +998,7 @@ static int AddNode (const float *p, int mover)
 	n->wet = Wet (p);
 	cfg.mover = mover;
 	n->ground = DropToFloor (&cfg, p, 2, down, &floor);
-	n->rest_on = n->ground && mover < 0 && floor >= 0 && nav.movers[floor].kind == MOVER_LIFT ? floor : -1;
+	n->rest_on = n->ground && mover < 0 && floor >= 0 && nav.movers[floor].kind != MOVER_SOLID ? floor : -1;
 	n->links = n->acts = -1;
 	h = HashOf (p[0], p[1]);
 	n->next_hash = nav.hash[h];
@@ -1244,6 +1302,18 @@ static void TryClimb (int from, const config_t *cfg, const float *dir)
 	}
 }
 
+/* off the edge a walk came to */
+static void FallOff (int from, const config_t *cfg, const float *dir, const move_t *walk, int door)
+{
+	move_t	f;
+
+	Fly (cfg, walk->pos, dir, WALK_SPEED, 0, 0, &f);
+	if (f.door < 0)
+		f.door = door;
+	f.seconds += Dist2D (nav.nodes[from].pos, walk->pos) / WALK_SPEED + 0.2f;
+	LinkAir (from, cfg, &f, NAV_FALL, WALK_SPEED);
+}
+
 static void Expand (int from)
 {
 	static const float	dirs[8][2] = { {1, 0}, {0.70710678f, 0.70710678f}, {0, 1}, {-0.70710678f, 0.70710678f},
@@ -1251,7 +1321,7 @@ static void Expand (int from)
 	config_t	cfg;
 	float		start[3], to[3], dir[3];
 	move_t		m;
-	int		i, wet, ground;
+	int		i, wet, ground, trap;
 
 	/* the array doesn't move, but keep what is read often */
 	Copy (nav.nodes[from].pos, start);
@@ -1279,25 +1349,36 @@ static void Expand (int from)
 			m.wet = Wet (m.pos);
 			LinkMove (from, &cfg, &m, NAV_WALK, 0);
 		}
+		if (m.kind == END_REACHED && Trapdoor (m.floor) && !Trapdoor (nav.nodes[from].rest_on))
+		{	/* and down beside it once it is open */
+			trap = m.floor;
+			nav.through = trap;
+			Walk (&cfg, start, to, &m);
+			if (m.kind == END_LEDGE && m.door < 0)
+				FallOff (from, &cfg, dir, &m, trap);
+			nav.through = -1;
+			continue;
+		}
 		if (m.kind == END_REACHED || m.kind == END_TELEPORT)
 			continue;
 		if (m.kind == END_LEDGE)
-		{
-			move_t	f;
-			float	edge[3];
-
-			Copy (m.pos, edge);
-			Fly (&cfg, edge, dir, WALK_SPEED, 0, 0, &f);
-			if (f.door < 0)
-				f.door = m.door;
-			f.seconds += Dist2D (start, edge) / WALK_SPEED + 0.2f;
-			LinkAir (from, &cfg, &f, NAV_FALL, WALK_SPEED);
-		}
+			FallOff (from, &cfg, dir, &m, m.door);
 		if (!wet)
 		{
 			TryJump (from, &cfg, dir, WALK_SPEED);
 			TryJump (from, &cfg, dir, RUN_SPEED);
 		}
+	}
+	i = nav.nodes[from].rest_on;
+	if (Trapdoor (i) && !wet)
+	{	/* down, once the trapdoor under it opens */
+		Set (dir, 0, 0, 0);
+		nav.through = i;
+		Fly (&cfg, start, dir, 0, 0, 0, &m);
+		nav.through = -1;
+		m.door = i;
+		if (m.kind == END_REACHED || m.kind == END_TELEPORT)
+			LinkMove (from, &cfg, &m, NAV_FALL, 0);
 	}
 	if (wet)
 	{
@@ -1598,10 +1679,27 @@ static float Fires (const char *target, int mover, int depth)
 	return -1;
 }
 
+/* does who stands on the mover, at its rest, touch the trigger? */
+static int OnTop (int mover, const ent_t *e)
+{
+	const mover_t	*m = &nav.movers[mover];
+	float		top = m->maxs[2] + m->ofs[0][2];
+	int		i;
+
+	for (i = 0; i < 2; i++)
+	{
+		if (e->mins[i] > m->maxs[i] + m->ofs[0][i] || e->maxs[i] < m->mins[i] + m->ofs[0][i])
+			return 0;
+	}
+	return e->mins[2] <= top + TALL && e->maxs[2] >= top;
+}
+
 static void FindActs (void)
 {
-	int	i, j, any;
+	int	i, j, k, any;
 
+	for (j = 0; j < nav.num_movers; j++)
+		nav.movers[j].gives_way = nav.movers[j].kind == MOVER_DOOR && nav.movers[j].opens == OPEN_TOUCH;
 	for (i = 0; i < nav.num_ents; i++)
 	{
 		const ent_t	*e = &nav.ents[i];
@@ -1633,6 +1731,14 @@ static void FindActs (void)
 					continue;
 				nav.delay[nav.num_acts][j] = d + e->delay;
 				any = nav.opens[nav.num_acts][j] = 1;
+				if (!button && !e->health && OnTop (j, e))
+				{	/* a trap: its trigger lies on it */
+					for (k = 0; k < nav.num_movers; k++)
+					{
+						if (nav.movers[k].kind == MOVER_DOOR && nav.movers[k].group == nav.movers[j].group)
+							nav.movers[k].gives_way = 1;
+					}
+				}
 			}
 		}
 		if (!any)
@@ -1819,6 +1925,18 @@ static void ItemBox (const ent_t *e, float *mins, float *maxs)
 		p[2] -= 4;
 	if (i == 0 || i == 128)
 		Copy (e->origin, p);
+	for (i = 0; i < nav.num_movers; i++)
+	{	/* or on a trapdoor, a lift */
+		const mover_t	*m = &nav.movers[i];
+		float		top = m->maxs[2] + m->ofs[0][2];
+
+		if (m->gives_way)
+			continue;
+		if (e->origin[0] > m->mins[0] + m->ofs[0][0] && e->origin[0] < m->maxs[0] + m->ofs[0][0]
+			&& e->origin[1] > m->mins[1] + m->ofs[0][1] && e->origin[1] < m->maxs[1] + m->ofs[0][1]
+			&& top > p[2] && top <= e->origin[2] + 1)
+			p[2] = top;
+	}
 	Set (mins, p[0] - 8, p[1] - 8, p[2]);
 	Set (maxs, p[0] + 8, p[1] + 8, p[2] + 32);
 }
@@ -1884,14 +2002,14 @@ static int NodeNear (const float *pos, int leaving)
 {
 	config_t	cfg;
 	float		p[3];
-	int		i, floor, best = -1;
+	int		i, best = -1;
 	float		best_dist = 1e9f;
 	move_t		m;
 
 	cfg.mover = -1;
 	Copy (pos, p);
 	if (!Wet (p))
-		DropToFloor (&cfg, pos, 256, p, &floor);
+		FloorUnder (&cfg, pos, p);
 	for (i = 0; i < nav.num_nodes; i++)
 	{
 		const node_t	*n = &nav.nodes[i];
@@ -2042,12 +2160,15 @@ static float Arrive (const link_t_ *l, int from, float now, int act, float press
 	float		since = now - pressed, open, window;
 	int		on, top = nav.nodes[l->to].rest_on;
 
-	/* a lift resting up: gone once it was called, and one that goes by
-	 * touch goes under the player, so it can't be walked across */
-	if (nav.nodes[from].rest_on >= 0 && l->type != NAV_RIDE)
+	/* a lift resting up, or a trapdoor: gone once it was called, and a lift
+	 * that goes by touch goes under the player, so it can't be walked across */
+	if (nav.nodes[from].rest_on >= 0 && l->type != NAV_RIDE && l->mover != nav.nodes[from].rest_on)
 	{
-		m = &nav.movers[nav.nodes[from].rest_on];
-		if (!m->up && m->opens == OPEN_TOUCH)
+		on = nav.nodes[from].rest_on;
+		m = &nav.movers[on];
+		if (m->kind == MOVER_LIFT && !m->up && m->opens == OPEN_TOUCH)
+			return FOREVER;
+		if (act >= 0 && nav.opens[act][on] && since > nav.delay[act][on] + 0.2f && (m->wait == FOREVER || since < nav.delay[act][on] + m->travel + m->wait + m->back))
 			return FOREVER;
 	}
 	if (top >= 0 && l->type != NAV_RIDE && act >= 0 && nav.opens[act][top])
@@ -2159,6 +2280,23 @@ static int Reached (int node)
 	return 0;
 }
 
+/* a place, or the floor below the crate it is on */
+static int ReachedSpawn (int node)
+{
+	int	l;
+
+	if (Reached (node))
+		return 1;
+	if (node < 0 || nav.nodes[node].rest_on < 0 || nav.movers[nav.nodes[node].rest_on].kind != MOVER_BREAK)
+		return 0;
+	for (l = nav.nodes[node].links; l >= 0; l = nav.links[l].next)
+	{
+		if (nav.links[l].type == NAV_FALL && nav.links[l].mover == nav.nodes[node].rest_on && Reached (nav.links[l].to))
+			return 1;
+	}
+	return 0;
+}
+
 int Nav_Route (const float *from, const float *to, nav_leg_t *legs, int max, float *seconds)
 {
 	int	a, b, s, t, num = 0, total = 0, press = -1;
@@ -2248,10 +2386,11 @@ int Nav_Ready (void)
 int Nav_Build (const nav_host_t *host)
 {
 	config_t	rest;
-	int		i, any, floor;
+	int		i, any;
 
 	Nav_Free ();
 	nav.h = *host;
+	nav.through = -1;
 	for (i = 0; i < HASH_SIZE; i++)
 		nav.hash[i] = -1;
 	nav.nodes = (node_t *) malloc (MAX_NODES * sizeof(node_t));
@@ -2278,7 +2417,7 @@ int Nav_Build (const nav_host_t *host)
 			continue;
 		StartMove (&m, nav.ents[i].origin);
 		m.wet = Wet (m.pos);
-		if (m.wet || DropToFloor (&rest, nav.ents[i].origin, 512, m.pos, &floor))
+		if (m.wet || FloorUnder (&rest, nav.ents[i].origin, m.pos))
 			NodeAt (&rest, &m);
 	}
 	if (!nav.num_nodes)
@@ -2401,7 +2540,7 @@ int Nav_Check (void)
 			break;
 		for (j = 0; j < num_spawns; j++)
 		{
-			if (!Reached (NodeNear (nav.ents[spawns[j]].origin, 0)))
+			if (!ReachedSpawn (NodeNear (nav.ents[spawns[j]].origin, 0)))
 			{
 				Print ("no route from spawn#%d to spawn#%d\n", i + 1, j + 1);
 				bad++;
@@ -2426,7 +2565,7 @@ int Nav_Check (void)
 		if (!search.st)
 			break;
 		for (i = 0; i < num_spawns; i++)
-			back += Reached (NodeNear (nav.ents[spawns[i]].origin, 0));
+			back += ReachedSpawn (NodeNear (nav.ents[spawns[i]].origin, 0));
 		if (!back)
 		{
 			Print ("%s at %.0f %.0f %.0f: no way back\n", e->classname, e->origin[0], e->origin[1], e->origin[2]);
