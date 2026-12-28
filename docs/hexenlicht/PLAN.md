@@ -382,6 +382,7 @@ Goal: bots that play Hexen II's multiplayer, as deathmatch opponents and co-op c
 |---|---|---|---|
 | 11.1 | A bot that joins a match: `bot_add [class] [name]`, `bot_remove [name\|all]` in multiplayer games; on the scoreboard, standing still, respawning when killed, kept through level changes; a person joining a server that bots fill gets a bot's place. Left out: moving, fighting, menu entries, bots in `glh2` or the separate dedicated server | M | A bot can be added and removed, `status` works, a person joins a full server; validation 0/0 |
 | 11.2 | A repeatable bots-only match test: `bots_run.ps1` runs `hexenlicht.exe -dedicated` for a set game time and judges the log | S | One documented command reports pass or fail |
+| 11.4 | Co-op: no bodies of players who left. A level saved while a bot or person was in it brings their body back when the others return (the original engine's behaviour, more common with bots) | S | None there on return; a person's own return unchanged |
 
 ### Recurring
 - Upstream merge from `sezero/uhexen2` when upstream changes — procedure in
