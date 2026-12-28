@@ -1389,6 +1389,13 @@ In the game (Debug, the log ending with validation 0/0):
 4. `changelevel <map>`: the bots are there again. The same with `coop 1`,
    back and forth through a level exit of a hub.
 5. `disconnect` with bots in the game: no delay.
+6. `hexenlicht.exe -dedicated 4 +map <map>`: `bot_add` can be typed in the
+   server's window, letting go of Shift before the `_` key; Backspace and
+   Enter work, each key counts once.
+
+A PC without a ray tracing GPU can check 1 to 4: `-dedicated` starts no
+renderer, and `glh2.exe` joins with `connect 127.0.0.1` (bots are added in the
+server's window).
 
 Without the game data (as 11.1 was checked, on Linux): the upstream
 Makefile's software client built with `HEXENLICHT` defined, `sv_bot.c` and

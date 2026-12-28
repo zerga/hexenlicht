@@ -108,7 +108,10 @@ changes one, with a line on what we changed:
   `if (VK_Benchmark () && !Minimized && !block_drawing) { } else` skips it,
   and before the `sys_throttle` sleep after `Host_Frame` an
   `if (VK_Benchmark ()) { } else` skips that (story 3.11); the prototype
-  after the `ActiveApp` globals.
+  after the `ActiveApp` globals. In `Sys_ConsoleInput` (the dedicated
+  server's window) keys are read when pressed, not released (story 11.1):
+  a release lost the Shift or AltGr of a character such as `_`. Alt's
+  release still counts, as it brings Alt+numpad characters.
 - `engine/h2shared/cmd.c` — `Cmd_Exec_f` takes the file name into a local
   `name`; under `#if defined(HEXENLICHT)`, `exec config.cfg` runs
   `hexenlicht.cfg` when that file exists (story 1.8), so `hexen.rc` loads it.

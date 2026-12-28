@@ -486,7 +486,15 @@ const char *Sys_ConsoleInput (void)
 
 		if (recs[0].EventType == KEY_EVENT)
 		{
+#if defined(HEXENLICHT)
+		    /* the press: a release has the character of the modifiers still held,
+		     * '-' for a '_' whose Shift was let go of first. Alt+numpad characters
+		     * come with Alt's release */
+		    if (recs[0].Event.KeyEvent.bKeyDown ||
+			recs[0].Event.KeyEvent.wVirtualKeyCode == VK_MENU)
+#else
 		    if (recs[0].Event.KeyEvent.bKeyDown == FALSE)
+#endif
 		    {
 			ch = recs[0].Event.KeyEvent.uChar.AsciiChar;
 
