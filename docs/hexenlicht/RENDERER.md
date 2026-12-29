@@ -4106,6 +4106,13 @@ overlay, and a measuring mode.
   `cl.viewangles`): `CL_DemoAnglesBeforeParse` (in `CL_ReadFromServer`,
   before the messages) puts the intro's own angles back into
   `cl.viewangles`, so the shown ones don't feed back into its path.
+- **Bots** (`sv_bot.c`, 11.1, DECISIONS N1–N4; not the renderer): a bot is a
+  `client_t` with `bot` set and no `netconnection`. `SV_RunClients` calls
+  `SV_BotThink` instead of reading its messages (sign-on, view angles,
+  buttons, light level, respawn after 2 s), `SV_SendClientMessages` calls
+  `SV_BotDiscardMessages` instead of sending, `SV_CheckForNewClients` calls
+  `SV_BotYieldSlot` when no slot is free for a person. Code that reads a
+  client's `netconnection` must check `bot` first.
 - **Bot routes** (`nav_gen.c`, `nav_cmds.c`, 11.3; not the renderer): the
   graph of ways through a map and the `nav_*` commands, see
   [NAVIGATION.md](NAVIGATION.md).
@@ -4177,4 +4184,5 @@ overlay, and a measuring mode.
 | `vk_editlight select [x y z\|none]`, `vk_editlight <changes>`, `add`, `reset`, `save`, `help` | the light at the crosshair or by entity origin; `off`, `on`, `level n\|*f`, `scale f\|*f`, `color r g b`, `style n`, `origin x y z\|eye\|cursor`, `move dx dy dz`; a new light at the eye; the map's own light again; the map file into the game folder |
 | `r_dlights 0/1`, `gl_colored_dynamic_lights 0/1`, `gl_extra_dynamic_lights 0/1` | the game's dynamic lights off/on (1); their colors (HoT's option, 1 since 6.8, 0 as in HoT from 4.9) and the client's extra projectile lights (0 as in HoT: they count for gameplay; the renderer makes its own; see [Lights](#lights-vk_lightc)) |
 | `r_darklights 0/1`, `vk_darkplaces [n] [threshold]` | GL's dark lights (the invincible Necromancer) darken the world (1; 4.10, see [Darkness](#darkness-shadersdarknessglsl)); the map's dark places where an item or monster stands, with a point to go to (a local game; see [Calibration](#calibration-vk_calibc)) |
+| `bot_add [class] [name]`, `bot_remove [name\|all]` | 11.1: adds a bot to a multiplayer game on this computer (the class by name or number or `random`, the default); removes it, without a name the one that joined last (see [Other](#other)) |
 | `vk_reload_shaders` | rebuild pipelines from the SPIR-V on disk |

@@ -1665,6 +1665,11 @@ static void SV_Physics_Client (edict_t *ent, int num)
 	if ( ! svs.clients[num-1].active )
 		return;		// unconnected slot
 
+#if defined(HEXENLICHT)
+// SV_FlyExtras and SV_WalkMove read sv_player: SV_RunClients leaves the last
+// client there, which is often a bot
+	sv_player = ent;
+#endif
 //
 // call standard client pre-think
 //

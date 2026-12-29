@@ -91,12 +91,22 @@ static void Host_Status_f (void)
 	if (ipxAvailable)
 		print_fn (_PRINT_NORMAL, "ipx:     %s\n", my_ipx_address);
 	print_fn (_PRINT_NORMAL, "map:     %s\n", sv.name);
+#if defined(HEXENLICHT)
+	print_fn (_PRINT_NORMAL, "players: %i active (%i max), %i of them bots\n\n",
+					net_activeconnections + SV_BotCount (), svs.maxclients, SV_BotCount ());
+#else
 	print_fn (_PRINT_NORMAL, "players: %i active (%i max)\n\n",
 					net_activeconnections, svs.maxclients);
+#endif
 	for (j = 0, client = svs.clients; j < svs.maxclients; j++, client++)
 	{
 		if (!client->active)
 			continue;
+#if defined(HEXENLICHT)
+		if (client->bot)
+			seconds = (int)(net_time - SV_BotConnectTime (client));
+		else
+#endif
 		seconds = (int)(net_time - NET_QSocketGetTime(client->netconnection));
 		minutes = seconds / 60;
 		if (minutes)
@@ -111,6 +121,11 @@ static void Host_Status_f (void)
 		print_fn (_PRINT_NORMAL, "#%-2u %-16.16s  %3i  %2i:%02i:%02i\n",
 					j + 1, client->name, (int)client->edict->v.frags,
 					hours, minutes, seconds);
+#if defined(HEXENLICHT)
+		if (client->bot)
+			print_fn (_PRINT_NORMAL, "   bot\n");
+		else
+#endif
 		print_fn (_PRINT_NORMAL, "   %s\n", NET_QSocketGetAddressString(client->netconnection));
 	}
 }
@@ -1693,6 +1708,9 @@ static void Host_Spawn_f (void)
 			*sv_globals.self = EDICT_TO_PROG(sv_player);
 			PR_ExecuteProgram (*sv_globals.ClientConnect);
 
+#if defined(HEXENLICHT)
+			if (!host_client->bot)	// bot_add has told it
+#endif
 			if ((Sys_DoubleTime() - NET_QSocketGetTime(host_client->netconnection)) <= sv.time)
 				Sys_Printf ("%s entered the game\n", host_client->name);
 

@@ -245,6 +245,9 @@ void Host_Error (const char *error, ...)
 
 	CL_Disconnect ();
 	cls.demonum = -1;
+#if defined(HEXENLICHT)
+	SV_BotForgetAll ();
+#endif
 
 	inerror = false;
 
@@ -552,6 +555,11 @@ void SV_DropClient (qboolean crash)
 	memset(&host_client->old_v,0,sizeof(host_client->old_v));
 	ED_ClearEdict(host_client->edict);
 	host_client->send_all_v = true;
+#if defined(HEXENLICHT)
+	if (host_client->bot)
+		host_client->bot = false;	// wasn't counted
+	else
+#endif
 	net_activeconnections--;
 
 // send notification to all clients
@@ -602,6 +610,10 @@ void Host_ShutdownServer(qboolean crash)
 		count = 0;
 		for (i = 0, host_client = svs.clients; i < svs.maxclients; i++, host_client++)
 		{
+#if defined(HEXENLICHT)
+			if (host_client->active && host_client->bot)
+				SV_BotDiscardMessages (host_client);
+#endif
 			if (host_client->active && host_client->message.cursize)
 			{
 				if (NET_CanSendMessage (host_client->netconnection))

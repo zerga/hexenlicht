@@ -103,6 +103,9 @@ void SV_Init (void)
 	SV_UserInit ();
 
 	Cmd_AddCommand ("sv_edicts", Sv_Edicts_f);	
+#if defined(HEXENLICHT)
+	SV_BotInit ();
+#endif
 
 	for (i = 0; i < MAX_MODELS; i++)
 		sprintf (localmodels[i], "*%i", i);
@@ -588,6 +591,14 @@ void SV_CheckForNewClients (void)
 				break;
 		}
 
+#if defined(HEXENLICHT)
+		if (i == svs.maxclients)
+		{	// a person takes a bot's place
+			i = SV_BotYieldSlot ();
+			if (i < 0)
+				i = svs.maxclients;
+		}
+#endif
 		if (i == svs.maxclients)
 			Sys_Error ("%s: no free clients", __thisfunc__);
 
@@ -1128,6 +1139,9 @@ void SV_WriteClientdataToMessage (client_t *client, edict_t *ent, sizebuf_t *msg
 //
 // send the current viewpos offset from the view entity
 //
+#if defined(HEXENLICHT)
+	sv_player = ent;		// SV_RunClients leaves the last client, often a bot
+#endif
 	SV_SetIdealPitch ();	// how much to look up / down ideally
 
 // a fixangle might get lost in a dropped packet.  Oh well.
@@ -1691,6 +1705,13 @@ void SV_SendClientMessages (void)
 		if (!host_client->active)
 			continue;
 
+#if defined(HEXENLICHT)
+		if (host_client->bot)
+		{
+			SV_BotDiscardMessages (host_client);
+			continue;
+		}
+#endif
 		if (host_client->spawned)
 		{
 			if (!SV_SendClientDatagram (host_client))
