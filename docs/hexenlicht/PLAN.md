@@ -21,8 +21,8 @@ see [Tracking](#tracking).
 | Platform | Windows, x64 only, Win32 window/input layer (no SDL for now) |
 | Toolchain | CMake + MSVC, developed in CLion. Existing Makefiles stay untouched |
 | Target hardware | RTX 4070 Ti, 1440p, 60+ fps with upscaling |
-| Game scope | Hexen II + Portal of Praevus: single-player and LAN co-op. **HexenWorld is out of scope** |
-| Gameplay additions | One: an optional guide to the next objective (E10), client-side, read from the server's state, so in a single-player game or by the co-op host; no `progs.dat` changes. Otherwise the game plays as the original |
+| Game scope | Hexen II + Portal of Praevus: single-player, LAN co-op and, since 11.1 (owner, 2026-12-28), deathmatch. **HexenWorld is out of scope** |
+| Gameplay additions | Two. An optional guide to the next objective (E10), client-side, read from the server's state, so in a single-player game or by the co-op host. Bots for deathmatch and co-op (E11, owner, 2026-12-28), in the server, none unless added. Neither changes `progs.dat`. Otherwise the game plays as the original |
 | Lighting | Fully dynamic path-traced lighting from the maps' own light entities; baked lightmaps unused. The original mood is a sanity reference (overall brightness, gameplay darkness), not a target (R107). By default a light's first arrival is GL's (its shape and sum, "Original"), everything after it path traced (shadows, bounce light), the lava emissive; "Physically based" (inverse square) is an option (R108) |
 | Sky | Two modes per map: *faithful* (sky visible, not emissive) and *sky light* (dome + optional sun). Default chosen per map during calibration |
 | Materials | Own file-based PBR format ([MATERIALS.md](MATERIALS.md), §6), looked up by Hexen II texture name |
@@ -375,6 +375,15 @@ Goal: an optional, on-demand guide that shows the player how to progress. Hexen 
 | 10.4 | Automatic helpers, without 10.1's data (unrecorded maps and mods too): a switch the player used that set something moving out of view (doors, plats, trains, walls removed; a crosslevel target firing on entering a level) is remembered and pointed at until seen; a held puzzle item is marked with its lock (`puzzle_piece_1..4` by `puzzle_id`) once the lock's `no_puzzle_msg` has been seen | M | Checked in maps of both games; validation 0/0 |
 | 10.5 | Guide data for every hub of both games, recorded alongside 7.1's playthrough where it fits | L | Every hub reached to its end following only the guide; the data in the repository |
 
+### E11 — Multiplayer bots
+Goal: bots that play Hexen II's multiplayer, as deathmatch opponents and co-op companions. A bot is a player slot of the server without a network connection, driven by engine code, so the game scripts treat it as a player (no `progs.dat` changes); there are none unless added. Approved by the owner 2026-12-28 with 11.1's proposal; moving, fighting, following in co-op and automatic bot counts are later stories, each proposed first.
+
+| # | Story | Size | Done when |
+|---|---|---|---|
+| 11.1 | A bot that joins a match: `bot_add [class] [name]`, `bot_remove [name\|all]` in multiplayer games; on the scoreboard, standing still, respawning when killed, kept through level changes; a person joining a server that bots fill gets a bot's place. Left out: moving, fighting, menu entries, bots in `glh2` or the separate dedicated server | M | A bot can be added and removed, `status` works, a person joins a full server; validation 0/0 |
+| 11.2 | A repeatable bots-only match test: `bots_run.ps1` runs `hexenlicht.exe -dedicated` for a set game time and judges the log | S | One documented command reports pass or fail |
+| 11.4 | Co-op: no bodies of players who left. A level saved while a bot or person was in it brings their body back when the others return (the original engine's behaviour, more common with bots) | S | None there on return; a person's own return unchanged |
+
 ### Recurring
 - Upstream merge from `sezero/uhexen2` when upstream changes — procedure in
   [UPSTREAM.md](UPSTREAM.md).
@@ -412,13 +421,13 @@ GitHub Issues + a GitHub Project board:
 [issues](https://github.com/zerga/hexenlicht/issues),
 [project board](https://github.com/users/zerga/projects/1).
 
-- **Epics** = one issue per epic (E0–E7, issues #1–#8; E8 #202, 2026-10-08; E9 #209, 2026-10-09; E10 #221, 2026-10-11), label `epic`.
+- **Epics** = one issue per epic (E0–E7, issues #1–#8; E8 #202, 2026-10-08; E9 #209, 2026-10-09; E10 #221, 2026-10-11; E11 #235, 2026-12-28), label `epic`.
 - **Stories** = sub-issues of their epic, label `story` (or `spike`), titled
   with their plan number (e.g. `3.9 Spike: ...`). The epic shows a progress
   bar from its sub-issues.
 - **Milestones**: `0.1 Boots on Vulkan` (E0, E1), `0.2 First path-traced
   frame` (E2, E3), `0.3 Lit and textured` (E4, E5), `0.4 Complete game` (E6),
-  `1.0` (E7); E8–E10 have none.
+  `1.0` (E7); E8–E11 have none.
 - New work found along the way becomes a new story under the right epic;
   this plan is updated only when a decision or the scope changes.
 - **Labels**: `area:build`, `area:vid`, `area:2d`, `area:geometry`,

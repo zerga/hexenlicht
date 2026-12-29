@@ -161,6 +161,9 @@ void ED_PrintEdicts (void);
 void ED_PrintNum (int ent);
 
 eval_t *GetEdictFieldValue(edict_t *ed, const char *field);
+#if defined(HEXENLICHT)
+float *PR_FindGlobalFloat (const char *name);	// NULL if the progs have none
+#endif
 
 extern	cvar_t		max_temp_edicts;
 
