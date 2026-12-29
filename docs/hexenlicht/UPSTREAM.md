@@ -108,7 +108,10 @@ changes one, with a line on what we changed:
   `if (VK_Benchmark () && !Minimized && !block_drawing) { } else` skips it,
   and before the `sys_throttle` sleep after `Host_Frame` an
   `if (VK_Benchmark ()) { } else` skips that (story 3.11); the prototype
-  after the `ActiveApp` globals.
+  after the `ActiveApp` globals. In `Sys_ConsoleInput` (the dedicated
+  server's window) keys are read when pressed, not released (story 11.1):
+  a release lost the Shift or AltGr of a character such as `_`. Alt's
+  release still counts, as it brings Alt+numpad characters.
 - `engine/h2shared/cmd.c` — `Cmd_Exec_f` takes the file name into a local
   `name`; under `#if defined(HEXENLICHT)`, `exec config.cfg` runs
   `hexenlicht.cfg` when that file exists (story 1.8), so `hexen.rc` loads it.
@@ -141,6 +144,29 @@ changes one, with a line on what we changed:
   `M_Draw` and `M_Keydown` the `m_opengl` case calls them instead of
   `M_OpenGL_Draw` and `M_OpenGL_Key` (`#else` keeps upstream's).
   `engine/hexen2` only: HexenWorld's client has its own `menu.c`.
+- Bots (story 11.1, `engine/hexenlicht/sv_bot.c`; all under
+  `#if defined(HEXENLICHT)`, not in HexenWorld; a new upstream use of a
+  client's `netconnection` needs a check of `bot` too):
+  - `engine/hexen2/server.h` — `client_t` ends with the field `bot`; the
+    `SV_Bot*` prototypes after it.
+  - `engine/hexen2/sv_main.c` — `SV_BotInit ()` in `SV_Init`; in
+    `SV_CheckForNewClients` a bot's slot when none is free; in
+    `SV_SendClientMessages` a bot's messages discarded; `sv_player` set to
+    the message's player before `SV_SetIdealPitch`.
+  - `engine/hexen2/sv_phys.c` — `SV_Physics_Client` sets `sv_player` to its
+    player, which `SV_FlyExtras` and `SV_WalkMove` read (upstream leaves the
+    last client's there, with bots mostly a bot's).
+  - `engine/h2shared/pr_edict.c`, `progs.h` — `PR_FindGlobalFloat` after
+    `ED_FindGlobal`: a float of the scripts by name.
+  - `engine/hexen2/sv_user.c` — `SV_RunClients` calls `SV_BotThink ()` for a
+    bot instead of `SV_ReadClientMessage`.
+  - `engine/hexen2/host.c` — `SV_DropClient` leaves `net_activeconnections`
+    alone for a bot; `Host_ShutdownServer` discards bots' messages rather
+    than wait for them; `Host_Error` forgets the bots.
+  - `engine/hexen2/host_cmd.c` — `status` and `spawn` don't read a bot's
+    connection.
+  - `engine/hexen2/net_dgrm.c` — nor does the answer to a player info
+    request (`CCREQ_PLAYER_INFO`).
 
 - `engine/h2shared/quakefs.c` — after `FS_FileInGamedir`, an
   `#if defined(HEXENLICHT)` function `FS_ListSearchPath` (story 5.3): walks

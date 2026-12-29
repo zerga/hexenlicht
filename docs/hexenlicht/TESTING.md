@@ -1375,6 +1375,35 @@ browser pane needs it served (a static server on localhost).
   with `r_smoothmodels 0`); `r_smoothmodels 1` after a load with 0 solves
   them on the threads too (100 ms).
 
+## Bots (11.1)
+
+In the game (Debug, the log ending with validation 0/0):
+
+1. `maxplayers 4`, `deathmatch 1`, `map <map>`, then `bot_add` three times
+   (`bot_add assassin Zed`): the bots stand at spawn points and are on the
+   scoreboard; a fourth `bot_add` says the server is full. `status`.
+2. A second computer connects: it gets in and one bot leaves. With people
+   in every slot the next one reads "Server is full".
+3. Kill a bot: it respawns about 2 s later. `kick Zed`, `bot_remove`,
+   `bot_remove all`.
+4. `changelevel <map>`: the bots are there again. The same with `coop 1`,
+   back and forth through a level exit of a hub.
+5. `disconnect` with bots in the game: no delay.
+6. `hexenlicht.exe -dedicated 4 +map <map>`: `bot_add` can be typed in the
+   server's window, letting go of Shift before the `_` key; Backspace and
+   Enter work, each key counts once.
+
+A PC without a ray tracing GPU can check 1 to 4: `-dedicated` starts no
+renderer, and `glh2.exe` joins with `connect 127.0.0.1` (bots are added in the
+server's window).
+
+Without the game data (as 11.1 was checked, on Linux): the upstream
+Makefile's software client built with `HEXENLICHT` defined, `sv_bot.c` and
+stubs for the renderer's hooks, the data check and the models' loading
+patched out, run with `-dedicated` on `utils/mapsrc/worldmix.map` (built with
+an empty `hex2full.wad`) and the repository's scripts compiled by `hcc`; a
+script speaks the network protocol as the people who join.
+
 ## Pixel regression (renderer refactors)
 
 1. Build the old code: `git worktree add --detach ..\hexenlicht-main <sha>`

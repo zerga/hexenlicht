@@ -890,6 +890,17 @@ static ddef_t *ED_FindGlobal (const char *name)
 	return NULL;
 }
 
+#if defined(HEXENLICHT)
+float *PR_FindGlobalFloat (const char *name)
+{
+	ddef_t		*def = ED_FindGlobal (name);
+
+	if (!def || (def->type & ~DEF_SAVEGLOBAL) != ev_float)
+		return NULL;
+	return &pr_globals[def->ofs];
+}
+#endif
+
 
 /*
 ============
