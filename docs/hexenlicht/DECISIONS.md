@@ -349,6 +349,14 @@ story settles something a later session must not undo; mark a line
 | N3 | Bots are in `hexenlicht.exe` only: the hooks are `#if defined(HEXENLICHT)`, `h2ded` has its own `host.c` and `host_cmd.c` and gets none | 11.1 |
 | N4 | Bots leave intermissions to people: while the scripts' `intermission_running` is set (the scoreboard after a deathmatch level, a story text) a bot neither presses the button that respawns it nor signs on, as a player's button or arrival ends it (`IntermissionThink`, `ClientConnect`). With bots alone on the server the scoreboard stays up until a person comes | 11.1 |
 
+## Bot routes
+
+| # | Decision | Where |
+|---|---|---|
+| B1 | A bot's routes are generated from the map, not recorded by playing (owner, 2026-12-28): recording needs every map played first, and 10.1's recorder keeps where the player was (points, in the air, under water), not the door, lift or button used nor a jump's speed. Its recordings can later check the generated ones | 11.3 |
+| B2 | The generator (`nav_gen.c`) knows nothing of the engine: the game hands it `SV_RecursiveHullCheck`'s traces, `navcheck` a `.bsp` file's, so routes can be checked without the game. Made when a command first needs them on a map (0.8 s for worldmix on the Linux test machine), never saved to a file | 11.3 |
+| B3 | A jump or a fall is kept only if it also lands 8 % slower and 6 units to either side, with room for a run-up, and a walk beside a drop is marked slow: with single exact tries, following the routes with the server's own movement code failed on 86 of 382 (worldmix); with these checks, and the statues taken from the running server, on 19 of 385, all of them walks beside ledges and none of the 74 jumps. Teleporters, lifts, doors and swimming weren't followed | 11.3 |
+
 ## Open questions carried forward
 
 See [Q2RTX.md](Q2RTX.md#open-questions-for-later-stories): specular hit distance (E5),

@@ -279,6 +279,8 @@ add_executable(hexenlicht WIN32
 	${H2_COMMON_SOURCES}
 	${H2_HEXENLICHT_REUSED_SOURCES}
 	${HEXENLICHT_DIR}/stubs.c
+	${HEXENLICHT_DIR}/nav_gen.c
+	${HEXENLICHT_DIR}/nav_cmds.c
 	${HEXENLICHT_DIR}/vid_vk.c
 	${HEXENLICHT_DIR}/vk_core.c
 	${HEXENLICHT_DIR}/vk_profiler.c
@@ -367,3 +369,14 @@ target_link_options(h2patch PRIVATE /MANIFEST:NO)
 # xdelta3 settings from upstream's Visual Studio project (Win32 file I/O).
 set_source_files_properties(${XDELTA_DIR}/xdelta3.c PROPERTIES COMPILE_DEFINITIONS
 	"XD3_DEBUG=0;XD3_STDIO=0;XD3_POSIX=0;XD3_WIN32=1;XD3_USE_LARGEFILE64=1")
+
+# ---------------------------------------------------------------------------
+# navcheck: the bot's routes (engine/hexenlicht/nav_gen.c) through a .bsp file
+# without the game. See docs/hexenlicht/TESTING.md, "Bot routes (11.3)".
+# ---------------------------------------------------------------------------
+add_executable(navcheck
+	${CMAKE_SOURCE_DIR}/tools/hexenlicht/navcheck/navcheck.c
+	${HEXENLICHT_DIR}/nav_gen.c
+)
+target_include_directories(navcheck PRIVATE ${HEXENLICHT_DIR})
+target_compile_definitions(navcheck PRIVATE _CRT_SECURE_NO_WARNINGS)

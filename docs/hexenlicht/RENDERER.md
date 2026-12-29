@@ -4113,6 +4113,9 @@ overlay, and a measuring mode.
   `SV_BotDiscardMessages` instead of sending, `SV_CheckForNewClients` calls
   `SV_BotYieldSlot` when no slot is free for a person. Code that reads a
   client's `netconnection` must check `bot` first.
+- **Bot routes** (`nav_gen.c`, `nav_cmds.c`, 11.3; not the renderer): the
+  graph of ways through a map and the `nav_*` commands, see
+  [NAVIGATION.md](NAVIGATION.md).
 - **Upstream files Hexenlicht modifies** (all `#if defined(HEXENLICHT)`) are
   listed in [UPSTREAM.md](UPSTREAM.md#conflict-hot-spots); add to that list
   when a change touches another one.
@@ -4138,6 +4141,7 @@ overlay, and a measuring mode.
 | `r_lerpmodels`, `r_lerpmove` | frame and movement blending (1) or GL's look (0) |
 | `r_smoothmodels`, `r_smoothseams` | 8.2: smoothed model animation and rebuilt normals (1) or the bytes and the table's normals (0); welded seams (1) or each side's (0) (see [Model smoothing](#model-smoothing-vk_modelsmoothc)) |
 | `r_dumpscene` | the last frame's scene |
+| `nav_check`, `nav_route <from> <to>`, `nav_show <from> <to>`, `nav_hide`, `nav_build` | 11.3: a bot's routes through the map being played: what the spawn points can't reach, a route listed or drawn (see [NAVIGATION.md](NAVIGATION.md)) |
 | `vk_info` | device, extensions, BC texture support and the largest image, swapchain, HDR, validation counts |
 | `vid_hdr 0/1/2`, `vk_hdr`, `vk_hdrshot <name>` | 7.3: HDR output (1 scRGB, else HDR10; 2 HDR10; archived, applies at once); its state, the display and the levels used; `shots\<name>.pfm`, the swapchain image in nits (see [HDR output](#hdr-output-vk_hdrc)) |
 | `r_hdr_white`, `r_hdr_peak` (nits, 0), `r_hdr_decode 0/1` | 7.3: the paper white and the peak (0: Windows' SDR content brightness, the display's peak); the 8-bit colors decoded by the engine's transfer (0) or by the sRGB curve (1, Windows' SDR look); archived |

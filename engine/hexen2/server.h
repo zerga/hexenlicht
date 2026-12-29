@@ -273,6 +273,10 @@ extern	edict_t		*sv_player;
 void SV_Init (void);
 void SV_UserInit (void);
 
+#if defined(HEXENLICHT)
+void HL_InitNav (void);		/* engine/hexenlicht/nav_cmds.c */
+#endif
+
 void SV_StartParticle (vec3_t org, vec3_t dir, int color, int count);
 void SV_StartParticle2 (vec3_t org, vec3_t dmin, vec3_t dmax, int color, int effect, int count);
 void SV_StartParticle3 (vec3_t org, vec3_t box, int color, int effect, int count);

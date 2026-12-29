@@ -1404,6 +1404,50 @@ patched out, run with `-dedicated` on `utils/mapsrc/worldmix.map` (built with
 an empty `hex2full.wad`) and the repository's scripts compiled by `hcc`; a
 script speaks the network protocol as the people who join.
 
+## Bot routes (11.3)
+
+What they are: [NAVIGATION.md](NAVIGATION.md). Without the game, on a map
+extracted by `pak_bsp.ps1` (its files stay outside the repository):
+
+    build\windows-release\bin\navcheck.exe ravdm1.bsp check
+    build\windows-release\bin\navcheck.exe ravdm1.bsp route spawn#1 wp_weapon2
+
+`check` ends with the number of problems: spawn points and items without a
+route. Look at each one listed: some places need a crouch or are touched
+only in passing. On Linux: `gcc -O2 -Iengine/hexenlicht -o navcheck
+tools/hexenlicht/navcheck/navcheck.c engine/hexenlicht/nav_gen.c -lm`.
+
+Known on Raven's maps: `ravdm2` to `ravdm5` list nothing, `ravdm1` only
+`art_tomeofpower`, which lies under lava. The campaign's maps list up to 187:
+puzzle doors are never opened, the rest isn't sorted. `egypt5`'s spawn#8 is
+inside a wall, `meso6`'s spawn#11 has no floor found either (not looked into).
+
+Two maps need no game data. `qbsp` (`utils/qbsp`) wants the `.wad` the map
+names; one of 12 bytes, `WAD2` and the numbers 0 and 12, will do:
+
+- `utils/mapsrc/worldmix.map`: all 12 spawn points joined; 4 of the 86
+  items are listed: two behind a window that needs a crouch, one on a
+  teleporter's pad, one in the water under the lift.
+- `make_navtest.py navtest.map`, a room per case; only `art_torch`, which
+  is walled off, may be listed. After the places, `route` takes what the
+  route has to contain:
+
+      navcheck navtest.bsp route spawn item_mana_blue "way of func_door"
+      navcheck navtest.bsp route spawn item_mana_green "use func_button"
+      navcheck navtest.bsp route spawn wp_weapon2 "ride func_plat"
+      navcheck navtest.bsp route spawn wp_weapon3 jump
+      navcheck navtest.bsp route item_armor_amulet item_armor_bracer swim "climb out"
+      navcheck navtest.bsp route spawn item_armor_helmet breakable_brush
+      navcheck navtest.bsp route spawn item_armor_breastplate "onto func_door" "ride func_door"
+      navcheck navtest.bsp route spawn art_haste
+      navcheck navtest.bsp route spawn art_fly "use func_button" "fall by way of func_door"
+      navcheck navtest.bsp route art_fly spawn teleport
+      navcheck navtest.bsp route item_armor_breastplate spawn teleport
+
+In the game: `deathmatch 1`, `map ravdm1`, `nav_check`, then `nav_show here
+wp_weapon2` and follow the dots; `nav_hide`. The log ends with validation
+0/0.
+
 ## Pixel regression (renderer refactors)
 
 1. Build the old code: `git worktree add --detach ..\hexenlicht-main <sha>`
