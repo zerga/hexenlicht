@@ -103,6 +103,9 @@ changes one, with a line on what we changed:
   72 fps check, an `#if defined(HEXENLICHT)` `if (VK_Benchmark ()) { } else`
   skips the check (`vk_benchmark 1`, `vk_profiler.c`), with the prototype
   above the function.
+- `engine/hexen2/sv_main.c`, `server.h` — the bot routes' console commands
+  (story 11.3): `SV_Init` ends with `HL_InitNav ()` (`nav_cmds.c`) under
+  `#if defined(HEXENLICHT)`, its prototype before `SV_StartParticle`'s.
 - `engine/hexen2/sys_win.c` — in `WinMain`'s loop, before the sleep for a
   paused, minimized or unfocused window, an `#if defined(HEXENLICHT)`
   `if (VK_Benchmark () && !Minimized && !block_drawing) { } else` skips it,
