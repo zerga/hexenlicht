@@ -4120,7 +4120,10 @@ overlay, and a measuring mode.
   buttons every frame, by `sv.time`. Tables at the top hold the skills, the
   weapons by class, their order by distance and the items' values. A new
   direction is tested with the player's box (`Bot_WalkDist`: steps, ledges,
-  lava); routes don't exist yet. Line traces go through `Bot_TraceLine`:
+  deep water, lava also in the middle of a fall); `Bot_Brake` acts against
+  sliding into them. `Bot_Leave` gets it out of water and lava, `Bot_BreakOut`
+  and `Bot_Cross` out of a place it is shut in. It doesn't follow 11.3's
+  routes yet. Line traces go through `Bot_TraceLine`:
   `SV_Move` with a player's `hull` set would use the player's box for the
   walls. The client applies `hasted` to its movement, so the bot does too;
   `W_ChangeWeapon` ignores the impulse while an attack is going on, so it is

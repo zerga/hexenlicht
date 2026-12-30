@@ -1413,7 +1413,7 @@ In the game, or `hexenlicht.exe -dedicated 4 +map ravdm1` joined from `glh2.exe`
 2. `bot_skill 0` to `3`, or `bot_add paladin Zed 3`: from easy to expert the
    bot reacts sooner and hits more often.
 3. Hide behind a wall: it looks where it last saw you, then gives up. Come from
-   behind: it doesn't notice until you hit it, then it turns to you.
+   behind: it notices you at its next look over the shoulder, or when you hit it.
 4. `coop 1`: bots stand still.
 
 Measured without the game window (Linux, as for 11.1, with commands that place
@@ -1435,18 +1435,30 @@ between them, six of 10 minutes each, kills of the lower / the higher:
 
 | Class | 0 and 1 | 1 and 2 | 2 and 3 |
 |---|---|---|---|
-| Paladin | 11 / 81 | 18 / 193 | 88 / 103 |
-| Crusader | 14 / 200 | 26 / 262 | 71 / 205 |
-| Necromancer | 24 / 107 | 60 / 190 | 60 / 154 |
-| Assassin | 16 / 50 | 37 / 99 | 42 / 108 |
+| Paladin | 58 / 210 | 97 / 227 | 163 / 203 |
+| Crusader | 32 / 336 | 30 / 446 | 88 / 447 |
+| Necromancer | 85 / 197 | 98 / 259 | 152 / 242 |
+| Assassin | 72 / 157 | 74 / 167 | 91 / 136 |
 
-On ravdm1 to ravdm5 four bots of skill 1 kept moving (a bot stood still at most
-2 % of the time in a 10-minute match), but without routes they meet by chance:
-5 to 51 kills in 10 minutes.
+On ravdm1 to ravdm5 four bots of skill 1 made 17 to 74 kills in 10 minutes;
+without routes they still meet by chance. After the owner's first match
+(ravdm1, 2026-12-29: bots stayed in the lava pit and the pool, noticed late),
+the same matches before and after the fixes:
+
+| | before | after |
+|---|---|---|
+| ravdm1, two bots: share of the time in the pit / the pool | 26 % / 41 % | under 1 % each with four bots |
+| Out of the pit, from being put into it | never within 60 s | 7 to 8 s |
+| Out of the pool | 6 s to over 60 s | under 1 s |
+| Two bots, five maps: seconds in clear sight until noticed, mean / 90th percentile | 3.1 / 8.4 | 1.6 / 3.6 |
+
+"In clear sight" counts an enemy behind the bot's back too.
 
 Known limits: with `teamplay` all bots are in the first team (they join
-without colours) and don't fight each other; a hard fight can still push a bot
-into lava, which it then leaves by the shortest way.
+without colours) and don't fight each other. A fight can still push a bot into
+lava or water, which it then leaves by the shortest way. Bots don't dive for
+items. On ravdm5 one that wants to reach an enemy across the slime can run to
+and fro at its edge for up to half a minute.
 
 ## Bot routes (11.3)
 

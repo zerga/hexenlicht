@@ -13,7 +13,8 @@
  *    that drifts, turning no faster than the skill allows.
  *  - Weapons: a preference list per class and distance (weapon_order).
  *  - Moving: straight lines only, tested with the player's box so that a
- *    bot doesn't walk off ledges or into lava. Routes are a later story.
+ *    bot doesn't walk off ledges or into lava or deep water. It gets out of
+ *    those, and out of a place it is shut in. Routes are a later story.
  *
  * Decisions are taken DECIDE_TIME apart, view and buttons every frame. All
  * times are sv.time: the length of a frame varies.
@@ -46,6 +47,15 @@
 #define	WALK_STEP	24	/* the walk test's step, less than the player's width */
 #define	MAX_DROP	96	/* deeper is a ledge */
 #define	ROAM_DROP	150	/* down from a place that has no other way; from 156 it hurts */
+#define	EDGE_DIST	120	/* roaming, it turns this far from water and lava */
+#define	WADE_HEIGHT	50	/* the eyes: deeper water is swum */
+#define	CLIMB_HEIGHT	22	/* over the water: the highest rim that CheckWaterJump climbs */
+#define	SHUT_IN_DIST	400	/* no farther than this from a place ... */
+#define	SHUT_IN_TIME	5.0	/* ... for this long: shut in */
+#define	GLANCE_TURN	1.5	/* looking around is quicker than aiming */
+#define	BREAK_DIST	40	/* to something that has to be hit */
+#define	BREAK_TIME	6.0	/* then it tries something else */
+#define	REACH		64	/* of a first weapon, from the shot's origin */
 
 /* cl_forwardspeed, cl_sidespeed and cl_movespeedkey of a running client */
 #define	RUN_FORWARD	400
@@ -97,6 +107,7 @@ static const botskill_t skills[NUM_BOT_SKILLS] =
 #define	WF_LOB		4	/* thrown in an arc, one tap each */
 #define	WF_CHARGE	8	/* grows while the button is held, fires at its release */
 #define	WF_RECOIL	16	/* throws the shooter back */
+#define	WF_ICE		32	/* freezes */
 
 #define	SPLASH_DIST	150
 #define	MELEE_DIST	72	/* 64 units from the shot's origin to the box, less than the
@@ -124,7 +135,7 @@ static const botweapon_t weapons[MAX_PLAYER_CLASS][4] =
 	},
 	{	/* crusader: hammer, ice mace, meteor staff, sunstaff */
 		{ WF_MELEE, 0, 0, 0, 0 },
-		{ 0, 1200, 0, 1, 0 },
+		{ WF_ICE, 1200, 0, 1, 0 },
 		{ WF_SPLASH|WF_RECOIL, 1000, 0, 0, 8 },
 		{ 0, 0, 1000, 2, 2 }
 	},
@@ -238,8 +249,16 @@ typedef struct
 	int		enemy;		/* client slot, -1 = none */
 	qboolean	enemy_visible;
 	vec3_t		enemy_spot;	/* its feet where it was last seen */
-	double		hurt_time;	/* 0 = nothing to look at */
+	float		enemy_yaw;	/* where it was going then */
+	double		hurt_time;	/* the first blow, 0 = nothing to look at */
+	double		hurt_last;
 	float		hurt_yaw;
+	qboolean	noticing;	/* somebody is in view, not acted on yet */
+	float		notice_yaw;
+	float		look_yaw;	/* the way it goes, or stood last */
+	float		glance;		/* the view is this far off that */
+	qboolean	glance_side;
+	double		glance_time;	/* until, or none before */
 
 	/* aiming */
 	float		error[2], error_from[2], error_to[2];	/* pitch, yaw */
@@ -251,22 +270,42 @@ typedef struct
 	double		better_time;
 	double		switch_time;	/* the wanted weapon has been asked for since, 0 = held */
 	double		refused[4];	/* not wanted again before */
+	double		fire_time;	/* the last shot or blow at an enemy */
 	double		press_time;	/* the button is down since, 0 = up */
 	double		tap_time;	/* the next tap not before */
 
 	/* moving */
 	qboolean	move;
 	float		move_yaw;
+	float		move_speed;	/* 1 = running */
 	float		roam_yaw;
 	double		roam_time;
 	float		roam_drop;
+	qboolean	roam_close;	/* also beside water and lava */
 	int		side;		/* the way it sidesteps and goes around things: 1 or -1 */
 	double		side_time;
 	qboolean	sidestep;
-	qboolean	ledge_behind;
+	qboolean	edge_behind;
 	double		jump_time;	/* jumps until */
 	vec3_t		stuck_origin;
 	double		stuck_time;
+	double		brake_time;	/* kept from an edge at */
+	qboolean	swims;		/* deep water is no edge: it is in it, or shut in */
+	qboolean	exit;		/* the way out of lava or water: */
+	vec3_t		exit_spot;
+	double		exit_time;	/* looked for again then */
+	double		cross_time;	/* runs there through slime until */
+	double		cross_look;	/* looked for a way through not before */
+	vec3_t		area_origin;	/* it has been around here ... */
+	double		area_time;	/* ... since */
+	int		breaks;		/* edict number of the door it hits to get out, 0 = none */
+	vec3_t		break_spot;
+	int		break_last;	/* the same, kept, and since when */
+	double		break_time;
+	int		break_avoid;
+	double		break_avoid_time;
+	vec3_t		open_spot;	/* its middle, gone to when it has been hit ... */
+	double		open_time;	/* ... until */
 
 	/* the item it goes for */
 	int		item;		/* edict number, 0 = none */
@@ -451,8 +490,9 @@ static qboolean Bot_CanSee (const botskill_t *skill, edict_t *ent)
 static void Bot_Look (botmind_t *mind, const botskill_t *skill)
 {
 	int	i, best = -1;
-	float	dist, best_dist = 0;
+	float	dist, delay, best_dist = 0;
 
+	mind->noticing = false;
 	for (i = 0; i < svs.maxclients; i++)
 	{
 		edict_t	*ent = svs.clients[i].edict;
@@ -473,8 +513,16 @@ static void Bot_Look (botmind_t *mind, const botskill_t *skill)
 		if (!mind->seen_since[i])
 			mind->seen_since[i] = sv.time;
 		mind->seen_last[i] = sv.time;
-		if (sv.time - mind->seen_since[i] < skill->reaction)
+		delay = skill->reaction;
+		if (i == mind->enemy || (mind->hurt_time && sv.time - mind->hurt_time >= delay && sv.time - mind->hurt_last < 3))
+			delay *= 0.3f;		/* expected */
+		if (sv.time - mind->seen_since[i] < delay)
+		{
+			mind->noticing = true;
+			mind->notice_yaw = (sv.time - mind->seen_since[i] < delay / 2) ? sv_player->v.v_angle[YAW] :
+						Bot_YawTo (sv_player->v.origin, ent->v.origin);
 			continue;
+		}
 
 		dist = Bot_FlatDist (sv_player->v.origin, ent->v.origin);
 		if (i == mind->enemy)
@@ -492,6 +540,10 @@ static void Bot_Look (botmind_t *mind, const botskill_t *skill)
 		mind->enemy = best;
 		mind->hurt_time = 0;
 		VectorCopy (Bot_Track (best, 0)->origin, mind->enemy_spot);
+		if (Bot_FlatDist (vec3_origin, Bot_Track (best, 0)->velocity) > 50)
+			mind->enemy_yaw = Bot_YawTo (vec3_origin, Bot_Track (best, 0)->velocity);
+		else
+			mind->enemy_yaw = Bot_YawTo (sv_player->v.origin, mind->enemy_spot);
 	}
 	else if (mind->enemy >= 0 && sv.time - mind->seen_last[mind->enemy] > REMEMBER_TIME)
 		mind->enemy = -1;
@@ -517,6 +569,8 @@ void BotMind_Hurt (int slot)
 	if (from->free || from == svs.clients[slot].edict || Bot_FlatDist (v->origin, from->v.origin) < 1)
 		return;
 	mind->hurt_yaw = Bot_YawTo (v->origin, from->v.origin);
+	mind->hurt_last = sv.time;
+	mind->area_time = 0;	/* somebody to fight, no time to break out */
 	if (!mind->hurt_time)
 		mind->hurt_time = sv.time;
 }
@@ -541,18 +595,52 @@ static qboolean Bot_Burns (const vec3_t origin)
 	return contents == CONTENTS_LAVA || contents == CONTENTS_SLIME;
 }
 
+/* What a walk ends at: a wall or nothing, a deep fall, deep water, lava or slime */
+typedef enum { edge_none, edge_fall, edge_water, edge_burns } botedge_t;
+
+/* Would a player standing there be over its eyes in water? */
+static qboolean Bot_Deep (const vec3_t origin)
+{
+	vec3_t	eyes;
+
+	VectorCopy (origin, eyes);
+	eyes[2] += WADE_HEIGHT;
+	return SV_PointContents (eyes) == CONTENTS_WATER;
+}
+
+/* The worst on the way down: CONTENTS_LAVA, CONTENTS_SLIME or 0. Traces don't
+ * stop at it, and it can be a sheet with a room below (ravdm1) */
+static int Bot_FallContents (const vec3_t from, const vec3_t to)
+{
+	vec3_t	feet;
+	float	z;
+	int	contents, worst = 0;
+
+	VectorCopy (from, feet);
+	for (z = from[2]; ; z -= 12)
+	{
+		feet[2] = q_max(z, to[2]) + 4;
+		contents = SV_PointContents (feet);
+		if (contents == CONTENTS_LAVA)
+			return contents;
+		if (contents == CONTENTS_SLIME)
+			worst = contents;
+		if (z <= to[2])
+			return worst;
+	}
+}
+
 /* How far the player's box can walk that way in a straight line, up to dist,
- * falling max_drop at most.
- * "ledge" (may be NULL): it ends at a deep fall, lava or slime, not a wall. */
-static float Bot_WalkDist (float yaw, float dist, float max_drop, qboolean *ledge)
+ * falling max_drop at most. "edge" (may be NULL) is what it ends at. */
+static float Bot_WalkDist (const botmind_t *mind, float yaw, float dist, float max_drop, botedge_t *edge)
 {
 	vec3_t		pos, next;
 	float		done = 0, step, c, s;
 	trace_t		trace;
 	entvars_t	*v = &sv_player->v;
 
-	if (ledge)
-		*ledge = false;
+	if (edge)
+		*edge = edge_none;
 	c = cos (yaw * (M_PI / 180));
 	s = sin (yaw * (M_PI / 180));
 	VectorCopy (v->origin, pos);
@@ -580,13 +668,19 @@ static float Bot_WalkDist (float yaw, float dist, float max_drop, qboolean *ledg
 		if (trace.fraction == 1 || step > 1)
 		{
 			trace_t	down = SV_Move (pos, v->mins, v->maxs, next, MOVE_NOMONSTERS, sv_player);
+			botedge_t	found = edge_none;
 
+			if (Bot_FallContents (pos, down.endpos))
+				found = edge_burns;
+			else if (!mind->swims && Bot_Deep (down.endpos))
+				found = edge_water;
+			else if (down.fraction == 1 && SV_PointContents (down.endpos) != CONTENTS_WATER)
+				found = edge_fall;
 			VectorCopy (down.endpos, pos);
-			if (Bot_Burns (pos) ||
-				(down.fraction == 1 && SV_PointContents (pos) != CONTENTS_WATER))
+			if (found != edge_none)
 			{
-				if (ledge)
-					*ledge = true;
+				if (edge)
+					*edge = found;
 				break;
 			}
 			if (down.fraction < 1 && down.plane.normal[2] < 0.7)
@@ -600,7 +694,7 @@ static float Bot_WalkDist (float yaw, float dist, float max_drop, qboolean *ledg
 }
 
 /* Moves toward yaw, or as near to it as there is room. False = no way */
-static qboolean Bot_Steer (botmind_t *mind, float yaw, float dist)
+static qboolean Bot_Steer (botmind_t *mind, float yaw, float dist, float max_drop)
 {
 	int	i;
 	float	need = q_min(dist, 64) * 0.9f;
@@ -611,7 +705,7 @@ static qboolean Bot_Steer (botmind_t *mind, float yaw, float dist)
 		int	side = (i & 1) ? mind->side : -mind->side;
 
 		mind->move_yaw = anglemod (yaw + side * 30 * ((i + 1) / 2));
-		if (Bot_WalkDist (mind->move_yaw, need, MAX_DROP, NULL) >= need * 0.95f)
+		if (Bot_WalkDist (mind, mind->move_yaw, need, max_drop, NULL) >= need * 0.95f)
 		{
 			if (i > 1 && sv.time > mind->side_time)
 			{
@@ -625,44 +719,263 @@ static qboolean Bot_Steer (botmind_t *mind, float yaw, float dist)
 	return false;
 }
 
-/* Pushed or slid into lava or slime: the shortest way out, jumping */
-static void Bot_LeaveLava (botmind_t *mind)
+/* The nearest place to stand, out of lava and deep water: straight ahead with
+ * the feet raised by "up", then at most "drop" down. "again": the nearest didn't
+ * work, any other will do. "least": not nearer than this, and not through lava or
+ * over a hole; 0 = whatever is in between */
+static qboolean Bot_FindExit (botmind_t *mind, float up, float drop, qboolean again, float least)
 {
-	int	i, dist, best = 0;
-	float	yaw;
-	vec3_t	pos, up, over, down;
-	trace_t	trace;
+	int		i;
+	float		dist, step, yaw, weight, best = 1024;
+	vec3_t		start, pos, next;
+	trace_t		trace;
 	entvars_t	*v = &sv_player->v;
 
-	mind->move = true;
-	mind->jump_time = sv.time + 0.2;
-	for (i = 0; i < 12; i++)
+	mind->exit = false;
+	VectorCopy (v->origin, next);
+	next[2] += up;
+	trace = SV_Move (v->origin, v->mins, v->maxs, next, MOVE_NOMONSTERS, sv_player);
+	VectorCopy (trace.endpos, start);
+
+	for (i = 0; i < 16; i++)
 	{
-		yaw = i * 30;
-		for (dist = 32; dist <= 512 && (!best || dist < best); dist += 32)
+		yaw = i * 22.5f * (M_PI / 180);
+		VectorCopy (start, pos);
+		weight = again ? 1 + 3 * Bot_Random () : 1;
+		step = 24;
+		for (dist = 0; (dist + step) * weight < best; dist += step)
 		{
-			VectorCopy (v->origin, pos);
-			VectorCopy (pos, up);
-			up[2] += 40;		/* what a jump clears */
-			trace = SV_Move (pos, v->mins, v->maxs, up, MOVE_NOMONSTERS, sv_player);
-			VectorCopy (trace.endpos, up);
-			VectorCopy (up, over);
-			over[0] += cos (yaw * (M_PI / 180)) * dist;
-			over[1] += sin (yaw * (M_PI / 180)) * dist;
-			trace = SV_Move (up, v->mins, v->maxs, over, MOVE_NOMONSTERS, sv_player);
+			VectorCopy (pos, next);
+			next[0] += cos (yaw) * step;
+			next[1] += sin (yaw) * step;
+			trace = SV_Move (pos, v->mins, v->maxs, next, MOVE_NOMONSTERS, sv_player);
 			if (trace.fraction < 1)
 				break;
-			VectorCopy (over, down);
-			down[2] -= 40 + STEP_HEIGHT;
-			trace = SV_Move (over, v->mins, v->maxs, down, MOVE_NOMONSTERS, sv_player);
-			if (trace.fraction < 1 && !Bot_Burns (trace.endpos))
+			VectorCopy (next, pos);
+			next[2] -= drop;
+			trace = SV_Move (pos, v->mins, v->maxs, next, MOVE_NOMONSTERS, sv_player);
+			if (least)
 			{
-				best = dist;
-				mind->move_yaw = yaw;
+				if (trace.fraction == 1 || Bot_FallContents (pos, trace.endpos) == CONTENTS_LAVA)
+					break;
+				if (dist + step < least)
+					continue;
+			}
+			if (trace.fraction < 1 && trace.plane.normal[2] >= 0.7 &&
+				!Bot_FallContents (pos, trace.endpos) && !Bot_Deep (trace.endpos))
+			{
+				best = (dist + step) * weight;
+				VectorCopy (trace.endpos, mind->exit_spot);
+				mind->exit = true;
 				break;
 			}
 		}
 	}
+	return mind->exit;
+}
+
+/* In lava, slime or deep water: the shortest way out. It keeps to it, looking
+ * where it goes: the scripts only climb a rim that a player faces. */
+static void Bot_Leave (botmind_t *mind, qboolean burns)
+{
+	entvars_t	*v = &sv_player->v;
+	vec3_t		pos;
+	float		up = 40;	/* what a jump clears */
+
+	if (sv.time >= mind->exit_time)
+	{
+		qboolean	again = (mind->exit_time > 0);
+
+		mind->exit_time = sv.time + (burns ? 0.5 : 3);
+		if (!burns)
+		{
+			VectorCopy (v->origin, pos);
+			while (pos[2] < v->origin[2] + 1024 && SV_PointContents (pos) == CONTENTS_WATER)
+				pos[2] += 4;
+			up = pos[2] - v->origin[2] + CLIMB_HEIGHT;
+		}
+		if (!Bot_FindExit (mind, up, burns ? up + STEP_HEIGHT : CLIMB_HEIGHT + WADE_HEIGHT, again && !burns, 0))
+		{	/* swims on, another way each time */
+			mind->move_yaw = anglemod (mind->move_yaw + 90 + 180 * Bot_Random ());
+		}
+	}
+	if (mind->exit)
+		mind->move_yaw = anglemod (Bot_YawTo (v->origin, mind->exit_spot));
+	mind->move = true;
+	mind->jump_time = sv.time + 0.2;
+}
+
+/* Shut in by slime (ravdm5): runs through it. It burns, but less than waiting
+ * for somebody costs. True while it does. */
+static qboolean Bot_Cross (botmind_t *mind)
+{
+	const entvars_t	*v = &sv_player->v;
+	float		dist;
+
+	if (sv.time >= mind->cross_time)
+	{
+		if (sv.time - mind->area_time < 2 * SHUT_IN_TIME || sv.time < mind->cross_look)
+			return false;
+		mind->cross_look = sv.time + 1;
+		if (!Bot_FindExit (mind, 40, 40 + MAX_DROP, true, 200))
+			return false;
+		mind->cross_time = sv.time + 1 + Bot_FlatDist (v->origin, mind->exit_spot) / 300;
+		mind->cross_look = mind->cross_time + SHUT_IN_TIME;
+	}
+	dist = Bot_FlatDist (v->origin, mind->exit_spot);
+	if (dist < 24)
+	{
+		mind->cross_time = 0;
+		return false;
+	}
+	mind->move = true;
+	mind->move_yaw = anglemod (Bot_YawTo (v->origin, mind->exit_spot));
+	return true;
+}
+
+/* Shut in, as in ravdm1's pit: is there a door or wall in sight that opens or
+ * breaks when it is hit? */
+static qboolean Bot_FindBreakable (botmind_t *mind)
+{
+	int	i, j;
+	vec3_t	eye, spot;
+	edict_t	*ent;
+	trace_t	trace;
+	float	dist, best_dist = 1024;
+
+	mind->breaks = 0;
+	VectorAdd (sv_player->v.origin, sv_player->v.view_ofs, eye);
+	for (i = svs.maxclients + 1; i < sv.num_edicts; i++)
+	{
+		ent = EDICT_NUM(i);
+		if (ent->free || ent->v.solid != SOLID_BSP || !ent->v.takedamage || ent->v.health <= 0)
+			continue;
+		if (i == mind->break_avoid && sv.time < mind->break_avoid_time)
+			continue;
+		for (j = 0; j < 3; j++)		/* its nearest point, a little inside */
+		{
+			float	in = q_min(8, (ent->v.absmax[j] - ent->v.absmin[j]) / 2);
+
+			spot[j] = CLAMP(ent->v.absmin[j] + in, eye[j], ent->v.absmax[j] - in);
+		}
+		dist = Bot_FlatDist (eye, spot);
+		if (dist >= best_dist)
+			continue;
+		trace = Bot_TraceLine (eye, spot, MOVE_NOMONSTERS, sv_player);
+		if (trace.fraction < 1 && trace.ent != ent)
+		{	/* behind the edge of a hole? Its middle */
+			for (j = 0; j < 3; j++)
+				spot[j] = (ent->v.absmin[j] + ent->v.absmax[j]) / 2;
+			trace = Bot_TraceLine (eye, spot, MOVE_NOMONSTERS, sv_player);
+			if (trace.fraction < 1 && trace.ent != ent)
+				continue;
+		}
+		best_dist = dist;
+		mind->breaks = i;
+		VectorCopy (spot, mind->break_spot);
+	}
+	if (mind->breaks && (mind->breaks != mind->break_last || sv.time - mind->break_time > 10))
+	{
+		mind->break_last = mind->breaks;
+		mind->break_time = sv.time;
+	}
+	return mind->breaks != 0;
+}
+
+/* Goes to it, onto it if it is in the floor: it may open the way down */
+static void Bot_BreakOut (botmind_t *mind)
+{
+	const edict_t	*ent = EDICT_NUM(mind->breaks);
+	vec3_t		goal;
+	float		dist, near_dist = BREAK_DIST;
+	int		i;
+
+	for (i = 0; i < 3; i++)
+		mind->open_spot[i] = (ent->v.absmin[i] + ent->v.absmax[i]) / 2;
+	VectorCopy (mind->break_spot, goal);
+	if (ent->v.absmax[2] <= sv_player->v.origin[2] + STEP_HEIGHT)
+	{
+		VectorCopy (mind->open_spot, goal);
+		near_dist = 24;
+	}
+	if (sv.time - mind->break_time > BREAK_TIME)
+	{	/* out of reach, or it opens something else */
+		mind->break_avoid = mind->breaks;
+		mind->break_avoid_time = sv.time + 20;
+		mind->break_last = 0;
+	}
+	mind->want = 0;		/* no splash, no mana; every first weapon reaches BREAK_DIST */
+	dist = Bot_FlatDist (sv_player->v.origin, goal);
+	mind->move = false;
+	if (dist > near_dist)
+	{
+		Bot_Steer (mind, Bot_YawTo (sv_player->v.origin, goal), dist, ROAM_DROP);
+		mind->move_speed = q_min(1, dist / 150);	/* not past it */
+	}
+}
+
+/* It opens: into the way, or down the hole */
+static void Bot_GoThrough (botmind_t *mind)
+{
+	float		dist = Bot_FlatDist (sv_player->v.origin, mind->open_spot);
+	botedge_t	edge;
+
+	mind->move_yaw = anglemod (Bot_YawTo (sv_player->v.origin, mind->open_spot));
+	Bot_WalkDist (mind, mind->move_yaw, dist, ROAM_DROP, &edge);
+	mind->move = (dist > 8 && edge != edge_burns);
+	mind->move_speed = CLAMP(0.2f, dist / 150, 1);
+}
+
+/* The room for roaming that way: it keeps away from water and lava, unless there
+ * is no other way on */
+static float Bot_Room (const botmind_t *mind, float yaw, float dist)
+{
+	botedge_t	edge;
+	float		room = Bot_WalkDist (mind, yaw, dist, mind->roam_drop, &edge);
+
+	return (edge >= edge_water && !mind->roam_close) ? room - EDGE_DIST : room;
+}
+
+/* Running or sliding into water or lava, or along its edge? Then against it or
+ * away from it, whatever else it wants: down a stair it is in the air half the
+ * time and hardly turns. */
+static void Bot_Brake (botmind_t *mind)
+{
+	const entvars_t	*v = &sv_player->v;
+	float		speed = Bot_FlatDist (vec3_origin, v->velocity);
+	float		yaw, dist, away = 0;
+	botedge_t	edge;
+
+	if (speed < 60)
+		return;
+	yaw = Bot_YawTo (vec3_origin, v->velocity);
+	dist = 24 + speed * 0.3f;
+	Bot_WalkDist (mind, yaw, dist, MAX_DROP, &edge);
+	if (edge >= edge_water)
+		away = 180;
+	else
+	{
+		Bot_WalkDist (mind, yaw + 40, dist * 0.7f, MAX_DROP, &edge);
+		if (edge >= edge_water)
+			away = -60;
+		Bot_WalkDist (mind, yaw - 40, dist * 0.7f, MAX_DROP, &edge);
+		if (edge >= edge_water)
+			away = away ? 180 : 60;
+	}
+	if (!away)
+		return;
+	mind->move = true;
+	mind->move_yaw = anglemod (yaw + away);
+	mind->roam_time = 0;
+	mind->brake_time = sv.time;
+}
+
+/* Room for a step in a fight, not toward water or lava */
+static qboolean Bot_CanStep (const botmind_t *mind, float yaw)
+{
+	botedge_t	edge;
+
+	return Bot_WalkDist (mind, yaw, EDGE_DIST, MAX_DROP, &edge) >= 60 && edge < edge_water;
 }
 
 /* Without a goal: ahead until something is in the way, then where there is most
@@ -674,17 +987,18 @@ static void Bot_Roam (botmind_t *mind)
 
 	mind->move = true;
 	mind->move_yaw = mind->roam_yaw;
-	if (sv.time < mind->roam_time && Bot_WalkDist (mind->roam_yaw, 96, mind->roam_drop, NULL) >= 60)
+	if (sv.time < mind->roam_time && Bot_Room (mind, mind->roam_yaw, 60 + EDGE_DIST) >= 60)
 		return;
 
-	for (pass = 0; pass < 2; pass++)
+	for (pass = (sv.time - mind->area_time > SHUT_IN_TIME) ? 1 : 0; pass < 3; pass++)
 	{
 		mind->roam_drop = pass ? ROAM_DROP : MAX_DROP;
+		mind->roam_close = (pass == 2);
 		best = 0;
 		for (i = 0; i < 8; i++)
 		{
 			yaw = anglemod (from + i * 45 + (Bot_Random () - 0.5f) * 40);
-			room = Bot_WalkDist (yaw, 384, mind->roam_drop, NULL);
+			room = Bot_Room (mind, yaw, 384);
 			if (room < 60)
 				continue;
 			room += Bot_Random () * 200;
@@ -717,7 +1031,7 @@ static void Bot_FightMove (botmind_t *mind, const botskill_t *skill, const botwe
 	if (weapon->flags & WF_MELEE)
 	{
 		if (dist > 40)
-			Bot_Steer (mind, yaw, dist);
+			Bot_Steer (mind, yaw, dist, MAX_DROP);
 		else
 			mind->move = false;
 		return;
@@ -738,14 +1052,14 @@ static void Bot_FightMove (botmind_t *mind, const botskill_t *skill, const botwe
 	for (i = 0; i < 2 && mind->sidestep; i++)
 	{
 		mind->move_yaw = anglemod (yaw + mind->side * (90 - 45 * ahead));
-		if (Bot_WalkDist (mind->move_yaw, 64, MAX_DROP, NULL) >= 60)
+		if (Bot_CanStep (mind, mind->move_yaw))
 			return;
 		mind->side = -mind->side;
 	}
 	if (ahead)
 	{
 		mind->move_yaw = anglemod ((ahead > 0) ? yaw : yaw + 180);
-		if (Bot_WalkDist (mind->move_yaw, 64, MAX_DROP, NULL) >= 60)
+		if (Bot_CanStep (mind, mind->move_yaw))
 			return;
 	}
 	mind->move = false;
@@ -759,7 +1073,8 @@ static void Bot_CheckStuck (botmind_t *mind)
 	if (mind->move && mind->stuck_time && sv.time - mind->stuck_time < 0.5 &&
 		Bot_FlatDist (mind->stuck_origin, sv_player->v.origin) < 12)
 	{
-		mind->jump_time = sv.time + 0.2;
+		if (sv.time - mind->brake_time > 1)
+			mind->jump_time = sv.time + 0.2;	/* not over the edge */
 		mind->side = -mind->side;
 		mind->side_time = sv.time + 1;
 		mind->roam_time = 0;
@@ -846,7 +1161,7 @@ static float Bot_ItemValue (const edict_t *ent)
 	}
 }
 
-static qboolean Bot_ItemReachable (edict_t *ent)
+static qboolean Bot_ItemReachable (const botmind_t *mind, edict_t *ent)
 {
 	vec3_t	eye, spot;
 	float	dist = Bot_FlatDist (sv_player->v.origin, ent->v.origin);
@@ -858,7 +1173,7 @@ static qboolean Bot_ItemReachable (edict_t *ent)
 	VectorCopy (ent->v.origin, spot);
 	if (Bot_TraceLine (eye, spot, MOVE_NOMONSTERS, sv_player).fraction < 1)
 		return false;
-	return Bot_WalkDist (Bot_YawTo (sv_player->v.origin, spot), dist, MAX_DROP, NULL) >= dist - 24;
+	return Bot_WalkDist (mind, Bot_YawTo (sv_player->v.origin, spot), dist, MAX_DROP, NULL) >= dist - 24;
 }
 
 /* Picks the best item in sight. enemy_dist > 0: an enemy is there, only a weapon
@@ -904,7 +1219,7 @@ static void Bot_FindItem (botmind_t *mind, const botskill_t *skill, float enemy_
 			continue;
 		if (i != mind->item && !Bot_InView (ent->v.origin, skill->fov))
 			continue;
-		if (!Bot_ItemReachable (ent))
+		if (!Bot_ItemReachable (mind, ent))
 			continue;
 		best = i;
 		best_value = value;
@@ -944,6 +1259,12 @@ static const botweapon_t *Bot_Weapon (int slot)
 	return &weapons[playerclass - 1][slot];
 }
 
+/* A block of ice: the ice mace does nothing to it, any other hit breaks it */
+static qboolean Bot_IsFrozen (const edict_t *ent)
+{
+	return ((int)ent->v.artifact_active & ARTFLAG_FROZEN) && Bot_Field (ent, ofs_pausetime) > sv.time;
+}
+
 static qboolean Bot_CanUse (const botmind_t *mind, int slot, float dist)
 {
 	const botweapon_t	*weapon = Bot_Weapon (slot);
@@ -954,6 +1275,8 @@ static qboolean Bot_CanUse (const botmind_t *mind, int slot, float dist)
 	if (v->bluemana < weapon->blue || v->greenmana < weapon->green)
 		return false;
 	if ((weapon->flags & WF_SPLASH) && dist <= SPLASH_DIST)
+		return false;
+	if ((weapon->flags & WF_ICE) && mind->enemy >= 0 && mind->enemy_visible && Bot_IsFrozen (svs.clients[mind->enemy].edict))
 		return false;
 	return !weapon->range || dist <= weapon->range;
 }
@@ -1122,10 +1445,10 @@ static void Bot_DriftError (botmind_t *mind, const botskill_t *skill)
 		mind->error[i] = mind->error_from[i] + (mind->error_to[i] - mind->error_from[i]) * frac;
 }
 
-static void Bot_Turn (const botskill_t *skill, float pitch, float yaw)
+static void Bot_Turn (float turn, float pitch, float yaw)
 {
 	float	*view = sv_player->v.v_angle;
-	float	most = skill->turn * host_frametime;
+	float	most = turn * host_frametime;
 	float	delta;
 
 	pitch = CLAMP(-70, pitch, 80);		/* CL_AdjustAngles */
@@ -1172,7 +1495,7 @@ static qboolean Bot_WantsFire (const botmind_t *mind, const botweapon_t *weapon,
 		return dist <= MELEE_DIST && fabs (enemy->v.origin[2] - sv_player->v.origin[2]) < 64;
 	if ((weapon->flags & WF_SPLASH) && dist <= SPLASH_DIST)
 		return false;
-	if ((weapon->flags & WF_RECOIL) && mind->ledge_behind)
+	if ((weapon->flags & WF_RECOIL) && mind->edge_behind)
 		return false;
 	return Bot_ShotClear (weapon, spot);
 }
@@ -1221,15 +1544,49 @@ static void Bot_Decide (botmind_t *mind, const botskill_t *skill)
 	const entvars_t	*v = &sv_player->v;
 	float		dist = 0;
 	qboolean	unarmed;
+	botedge_t	edge;
+	qboolean	burns = Bot_Burns (v->origin), deep, shut_in, breakable, fights;
+	vec3_t		floor_spot;
+	trace_t		trace;
 
 	Bot_Look (mind, skill);
+
+	deep = Bot_Deep (v->origin);
+	if (!deep && v->waterlevel >= 2 && v->watertype == CONTENTS_WATER && !((int)v->flags & FL_ONGROUND))
+	{	/* with its eyes over the water: can it stand? */
+		VectorCopy (v->origin, floor_spot);
+		floor_spot[2] -= WADE_HEIGHT;
+		trace = SV_Move (sv_player->v.origin, sv_player->v.mins, sv_player->v.maxs, floor_spot,
+					MOVE_NOMONSTERS, sv_player);
+		deep = (trace.fraction == 1 || Bot_Deep (trace.endpos));
+	}
+	/* an enemy it can't get at doesn't keep it where it is shut in */
+	fights = (mind->enemy_visible &&
+			(sv.time - mind->fire_time < 2 || sv.time - mind->area_time < 2 * SHUT_IN_TIME));
+	if (!mind->area_time || (mind->enemy_visible && sv.time - mind->fire_time < 2) ||
+		Bot_FlatDist (v->origin, mind->area_origin) > SHUT_IN_DIST ||
+		fabs (v->origin[2] - mind->area_origin[2]) > 100)
+	{
+		VectorCopy (v->origin, mind->area_origin);
+		mind->area_time = sv.time;
+		mind->open_time = 0;
+	}
+	shut_in = (sv.time - mind->area_time > SHUT_IN_TIME);
+	mind->breaks = 0;
+	mind->move_speed = 1;
+	mind->swims = deep || sv.time - mind->area_time > 4 * SHUT_IN_TIME;
+	if (!burns && !deep)
+		mind->exit_time = 0;
 
 	if (mind->enemy >= 0)
 	{
 		dist = Bot_FlatDist (v->origin, mind->enemy_spot);
 		Bot_ChooseWeapon (mind, dist);
 		if (Bot_Weapon (mind->want)->flags & WF_RECOIL)
-			Bot_WalkDist (v->v_angle[YAW] + 180, 72, MAX_DROP, &mind->ledge_behind);
+		{
+			Bot_WalkDist (mind, v->v_angle[YAW] + 180, 72, MAX_DROP, &edge);
+			mind->edge_behind = (edge != edge_none);
+		}
 	}
 	else if (mind->want == 0)
 		Bot_ChooseWeapon (mind, 400);	/* ready for the next one */
@@ -1240,10 +1597,23 @@ static void Bot_Decide (botmind_t *mind, const botskill_t *skill)
 	else
 		Bot_FindItem (mind, skill, mind->enemy_visible ? dist : 0);
 
-	if (Bot_Burns (v->origin))
+	breakable = (shut_in && !fights && !burns && !deep && Bot_FindBreakable (mind));
+	if (!deep && !breakable && !fights && sv.time >= mind->open_time && Bot_Cross (mind))
+		mind->state = bot_escape;
+	else if (burns || deep)
 	{
 		mind->state = bot_escape;
-		Bot_LeaveLava (mind);
+		Bot_Leave (mind, burns);
+	}
+	else if (breakable)
+	{
+		mind->state = bot_escape;
+		Bot_BreakOut (mind);
+	}
+	else if (sv.time < mind->open_time && !fights)
+	{
+		mind->state = bot_escape;
+		Bot_GoThrough (mind);
 	}
 	else if (mind->item)
 	{
@@ -1251,7 +1621,7 @@ static void Bot_Decide (botmind_t *mind, const botskill_t *skill)
 
 		mind->state = bot_collect;
 		if (!Bot_Steer (mind, Bot_YawTo (v->origin, ent->v.origin),
-				Bot_FlatDist (v->origin, ent->v.origin)))
+				Bot_FlatDist (v->origin, ent->v.origin), MAX_DROP))
 			mind->item_give_up = 0;
 	}
 	else if (mind->enemy_visible)
@@ -1262,8 +1632,12 @@ static void Bot_Decide (botmind_t *mind, const botskill_t *skill)
 	else if (mind->enemy >= 0)
 	{
 		mind->state = bot_search;
-		if (dist < 48 || !Bot_Steer (mind, Bot_YawTo (v->origin, mind->enemy_spot), dist))
+		if (dist < 48 || !Bot_Steer (mind, Bot_YawTo (v->origin, mind->enemy_spot), dist, MAX_DROP))
+		{	/* on, the way it went */
 			mind->enemy = -1;
+			mind->roam_yaw = mind->enemy_yaw;
+			mind->roam_time = sv.time + 2;
+		}
 	}
 	else
 	{
@@ -1271,6 +1645,8 @@ static void Bot_Decide (botmind_t *mind, const botskill_t *skill)
 		Bot_Roam (mind);
 	}
 
+	if (mind->state != bot_escape)
+		Bot_Brake (mind);
 	Bot_CheckStuck (mind);
 }
 
@@ -1284,6 +1660,7 @@ static void Bot_Move (const botmind_t *mind)
 	scale = (v->hasted > 0) ? v->hasted : 1;
 	if (scale > 1)
 		scale *= 0.5f;
+	scale *= mind->move_speed;
 	if (mind->move)
 	{
 		angle = Bot_AngleDelta (mind->move_yaw, v->v_angle[YAW]) * (M_PI / 180);
@@ -1291,10 +1668,47 @@ static void Bot_Move (const botmind_t *mind)
 		host_client->cmd.sidemove = -RUN_SIDE * scale * sin (angle);
 	}
 
-	if (v->waterlevel >= 2)
-		v->button2 = 1;		/* up for air */
-	else if (sv.time < mind->jump_time)
-		v->button2 = 1;
+	if (sv.time < mind->jump_time)
+		v->button2 = 1;		/* in water: up */
+}
+
+/* Where it looks with no enemy in sight: at where one was, at where a blow came
+ * from, else the way it goes, with a look over one shoulder and the other in turn */
+static float Bot_LookAround (botmind_t *mind, const botskill_t *skill)
+{
+	const entvars_t	*v = &sv_player->v;
+	float		yaw = v->v_angle[YAW];
+
+	if (mind->noticing)
+		return mind->notice_yaw;	/* what is that? */
+	if (mind->enemy >= 0)
+		return mind->look_yaw = Bot_YawTo (v->origin, mind->enemy_spot);
+	if (mind->hurt_time)
+	{
+		if (sv.time - mind->hurt_time < skill->reaction)
+			return yaw;
+		if (sv.time - mind->hurt_last < skill->reaction + 180 / skill->turn + 1.5)
+			return mind->look_yaw = mind->hurt_yaw;
+		mind->hurt_time = 0;
+	}
+
+	if (mind->move)
+		mind->look_yaw = mind->move_yaw;
+	if (sv.time >= mind->glance_time)
+	{
+		if (mind->glance)
+		{
+			mind->glance = 0;
+			mind->glance_time = sv.time + skill->reaction * (1.5 + 2 * Bot_Random ());
+		}
+		else
+		{
+			mind->glance_side = !mind->glance_side;
+			mind->glance = (120 + 50 * Bot_Random ()) * (mind->glance_side ? 1 : -1);
+			mind->glance_time = sv.time + fabs (mind->glance) / (GLANCE_TURN * skill->turn) + 0.2;
+		}
+	}
+	return anglemod (mind->look_yaw + mind->glance);
 }
 
 void BotMind_Think (int slot)
@@ -1328,28 +1742,45 @@ void BotMind_Think (int slot)
 	held = Bot_Field (sv_player, ofs_sheep_time) <= sv.time && Bot_HoldWeapon (mind);
 	weapon = Bot_Weapon (Bot_HeldSlot ());
 
-	if (mind->enemy >= 0 && mind->enemy_visible)
+	if (mind->state == bot_escape && mind->move && !mind->breaks)
+	{	/* out of the water first */
+		mind->press_time = 0;
+		Bot_Turn (skill->turn, 0, mind->move_yaw);
+	}
+	else if (mind->enemy >= 0 && mind->enemy_visible && !mind->breaks)
 	{
 		Bot_Aim (mind, skill, weapon, spot, &pitch, &yaw);
 		pitch += mind->error[0];
 		yaw += mind->error[1];
-		Bot_Turn (skill, pitch, yaw);
+		Bot_Turn (skill->turn, pitch, yaw);
 		if (held)
+		{
 			Bot_Fire (mind, weapon, Bot_WantsFire (mind, weapon, spot, pitch, yaw));
+			if (v->button0)
+				mind->fire_time = sv.time;
+		}
+	}
+	else if (mind->breaks)
+	{
+		vec3_t	shot;
+		float	flat;
+
+		VectorCopy (v->origin, shot);
+		shot[2] += SHOT_HEIGHT(v);
+		flat = Bot_FlatDist (shot, mind->break_spot);
+		yaw = (flat > 4) ? Bot_YawTo (shot, mind->break_spot) : v->v_angle[YAW];
+		pitch = -atan2 (mind->break_spot[2] - shot[2], q_max(flat, 1)) * (180 / M_PI);
+		Bot_Turn (skill->turn, pitch, yaw);
+		if (held && !mind->move && flat * flat + (mind->break_spot[2] - shot[2]) * (mind->break_spot[2] - shot[2]) < REACH * REACH)
+		{
+			v->button0 = 1;
+			mind->open_time = sv.time + 3;
+		}
 	}
 	else
 	{
 		mind->press_time = 0;
-		if (mind->enemy >= 0)
-			yaw = Bot_YawTo (v->origin, mind->enemy_spot);
-		else if (mind->hurt_time && sv.time - mind->hurt_time < skill->reaction + 1.5)
-			yaw = (sv.time - mind->hurt_time < skill->reaction) ? v->v_angle[YAW] : mind->hurt_yaw;
-		else
-		{
-			mind->hurt_time = 0;
-			yaw = mind->move ? mind->move_yaw : v->v_angle[YAW];
-		}
-		Bot_Turn (skill, 0, yaw);
+		Bot_Turn (GLANCE_TURN * skill->turn, 0, Bot_LookAround (mind, skill));
 	}
 
 	Bot_Move (mind);
@@ -1370,7 +1801,7 @@ void BotMind_Spawn (int slot)
 	mind->skill = skill;
 	mind->enemy = -1;
 	mind->side = 1;
-	mind->roam_yaw = svs.clients[slot].edict->v.angles[YAW];
+	mind->roam_yaw = mind->look_yaw = svs.clients[slot].edict->v.angles[YAW];
 	mind->decide_time = sv.time + DECIDE_TIME * Bot_Random ();	/* not all in one frame */
 
 	/* the scripts of another game may have come */

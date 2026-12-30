@@ -352,6 +352,8 @@ story settles something a later session must not undo; mark a line
 | N6 | Weapon preference follows the damage a second bots did in a test (TESTING.md "Bots that fight (11.5)"), not a hit's damage, as animations take longer than `attack_finished` says: the Crusader's sunstaff (7 a tick) did more than twice the damage of its meteor staff (75 a hit) at every distance tried, the Necromancer's magic missile as much as its raven staff for a fraction of the mana | 11.5 |
 | N7 | The Demoness comes last (owner, 2026-12-28): until then a Demoness bot uses only her first weapon | 11.5 |
 | N8 | In co-op a bot stands still until its own story: the mind (`sv_botmind.c`) runs only with `deathmatch` | 11.5 |
+| N9 | A bot notices sooner by looking, never by hearing (owner's match, 2026-12-29): with no enemy it looks over one shoulder and the other in turn, turns to whoever comes into view while the reaction delay runs, and needs only 30 % of the delay for an enemy it expects (just hurt, or seen moments ago) | 11.5 |
+| N10 | Deep water, lava and slime are edges a bot keeps away from, also in the middle of a fall (ravdm1's pit lies under a sheet of lava). Shut in for 5 s, it hits a door or wall in sight that takes damage and goes through; after 10 s it runs through slime | 11.5 |
 
 ## Bot routes
 
