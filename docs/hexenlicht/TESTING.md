@@ -1404,6 +1404,65 @@ patched out, run with `-dedicated` on `utils/mapsrc/worldmix.map` (built with
 an empty `hex2full.wad`) and the repository's scripts compiled by `hcc`; a
 script speaks the network protocol as the people who join.
 
+## Bots that fight (11.5)
+
+In the game, or `hexenlicht.exe -dedicated 4 +map ravdm1` joined from `glh2.exe`:
+
+1. `bot_add`: the bot walks about, turns to you after a moment, attacks and
+   takes items it sees. `bot_info` says what each one does.
+2. `bot_skill 0` to `3`, or `bot_add paladin Zed 3`: from easy to expert the
+   bot reacts sooner and hits more often.
+3. Hide behind a wall: it looks where it last saw you, then gives up. Come from
+   behind: it notices you at its next look over the shoulder, or when you hit it.
+4. `coop 1`: bots stand still.
+5. `hexenlicht.exe -dedicated 4 +map ravdm1 +bot_add +bot_add` started a few
+   times: other classes and names each time. With `+bot_seed 7` before the first
+   `+bot_add`: always the same ones.
+
+Measured without the game window (Linux, as for 11.1, with commands that place
+players, give weapons and count damage; the frame cap removed), a flat room of
+2048 x 1280 units, bots of skill 3 with unlimited mana. Damage a second to a
+player standing / running to and fro (turning every 2 s), means over 50 to
+1200 units:
+
+| Class | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|
+| Paladin | 47 / 29 | 65 / 29 | 37 / 16 | 70 / 48 |
+| Crusader | 40 / 21 | 48 / 29 | 60 / 40 | 152 / 108 |
+| Necromancer | 30 / 14 | 63 / 39 | 49 / 32 | 46 / 41 |
+| Assassin | 33 / 20 | 39 / 9 | 51 / 16 | 34 / 20 |
+
+(the Crusader's and Assassin's weapon 3 against the one standing from 400 units
+only: nearer they used weapon 1). Duels of the same class with one skill level
+between them, six of 10 minutes each, kills of the lower / the higher:
+
+| Class | 0 and 1 | 1 and 2 | 2 and 3 |
+|---|---|---|---|
+| Paladin | 58 / 210 | 97 / 227 | 163 / 203 |
+| Crusader | 32 / 336 | 30 / 446 | 88 / 447 |
+| Necromancer | 85 / 197 | 98 / 259 | 152 / 242 |
+| Assassin | 72 / 157 | 74 / 167 | 91 / 136 |
+
+On ravdm1 to ravdm5 four bots of skill 1 made 17 to 74 kills in 10 minutes;
+without routes they still meet by chance. After the owner's first match
+(ravdm1, 2026-12-29: bots stayed in the lava pit and the pool, noticed late),
+the same matches before and after the fixes:
+
+| | before | after |
+|---|---|---|
+| ravdm1, two bots: share of the time in the pit / the pool | 26 % / 41 % | under 1 % each with four bots |
+| Out of the pit, from being put into it | never within 60 s | 7 to 8 s |
+| Out of the pool | 6 s to over 60 s | under 1 s |
+| Two bots, five maps: seconds in clear sight until noticed, mean / 90th percentile | 3.1 / 8.4 | 1.6 / 3.6 |
+
+"In clear sight" counts an enemy behind the bot's back too.
+
+Known limits: with `teamplay` all bots are in the first team (they join
+without colours) and don't fight each other. A fight can still push a bot into
+lava or water, which it then leaves by the shortest way. Bots don't dive for
+items. On ravdm5 one that wants to reach an enemy across the slime can run to
+and fro at its edge for up to half a minute.
+
 ## Bot routes (11.3)
 
 What they are: [NAVIGATION.md](NAVIGATION.md). Without the game, on a map
