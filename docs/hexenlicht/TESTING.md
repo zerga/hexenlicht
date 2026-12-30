@@ -1415,6 +1415,9 @@ In the game, or `hexenlicht.exe -dedicated 4 +map ravdm1` joined from `glh2.exe`
 3. Hide behind a wall: it looks where it last saw you, then gives up. Come from
    behind: it notices you at its next look over the shoulder, or when you hit it.
 4. `coop 1`: bots stand still.
+5. `hexenlicht.exe -dedicated 4 +map ravdm1 +bot_add +bot_add` started a few
+   times: other classes and names each time. With `+bot_seed 7` before the first
+   `+bot_add`: always the same ones.
 
 Measured without the game window (Linux, as for 11.1, with commands that place
 players, give weapons and count damage; the frame cap removed), a flat room of

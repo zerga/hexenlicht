@@ -16,6 +16,7 @@
  * while bots fill the server: SV_BotYieldSlot then removes a bot.
  *
  * Commands: bot_add [class] [name] [skill], bot_remove [name|all], bot_info.
+ * The first bot_add starts the random numbers anew, see Bot_Seed.
  *
  * Copyright (C) 2026  Hexenlicht contributors
  *
@@ -33,6 +34,7 @@
 
 #include "quakedef.h"
 #include "sv_botmind.h"
+#include <time.h>
 
 #define	BOT_LIGHT_LEVEL	128	/* what a client would report; 0 would hide an assassin
 				 * anywhere (specials.hc), the scripts use 128 too */
@@ -45,6 +47,8 @@ typedef struct
 } bot_t;
 
 static bot_t	bots[MAX_CLIENTS];	/* by client slot; valid where client_t's bot is set */
+
+static cvar_t	bot_seed = {"bot_seed", "0", CVAR_NONE};
 
 static const char *bot_names[] =
 {
@@ -235,6 +239,22 @@ static qboolean Bot_ClassAvailable (int playerclass)
 	return true;
 }
 
+/* The engine never calls srand: without this every start of the program would
+ * pick the same bots. Not at startup, so that a game without bots stays as
+ * repeatable as it was. bot_seed, set before the first bot_add, repeats the
+ * bots added with it; a whole match only at a fixed frame time (host_framerate
+ * without the frame cap), as Host_Frame draws a number at every call. */
+static void Bot_Seed (void)
+{
+	static qboolean	seeded;
+
+	if (seeded)
+		return;
+	seeded = true;
+	/* the factor: MSVC's first numbers hardly differ from one second to the next */
+	srand (bot_seed.integer ? (unsigned int)bot_seed.integer : (unsigned int)time (NULL) * 2654435761u);
+}
+
 static int Bot_RandomClass (void)
 {
 	int		i, count = 0, pick = CLASS_PALADIN;
@@ -335,6 +355,7 @@ static void Bot_Add_f (void)
 		return;
 	}
 
+	Bot_Seed ();
 	if (Cmd_Argc () < 2 || !q_strcasecmp (Cmd_Argv(1), "random"))
 		playerclass = Bot_RandomClass ();
 	else
@@ -464,6 +485,7 @@ static void Bot_Info_f (void)
 void SV_BotInit (void)
 {
 	BotMind_Init ();
+	Cvar_RegisterVariable (&bot_seed);
 	Cmd_AddCommand ("bot_info", Bot_Info_f);
 	Cmd_AddCommand ("bot_add", Bot_Add_f);
 	Cmd_AddCommand ("bot_remove", Bot_Remove_f);
