@@ -40,6 +40,7 @@ extern cvar_t		sv_gravity;		/* sv_phys.c */
 
 static char		built_map[MAX_QPATH];
 static int		built_flags;
+static int		built_count;		/* graphs made: a new one has other points */
 static nav_leg_t	legs[MAX_LEGS];
 
 
@@ -164,8 +165,14 @@ static qboolean Build (void)
 		return false;
 	q_strlcpy (built_map, sv.name, sizeof(built_map));
 	built_flags = host.skip_flags;
+	built_count++;
 	Con_Printf ("nav: %s's routes made in %.2f seconds\n", sv.name, Sys_DoubleTime () - start);
 	return true;
+}
+
+static qboolean IsBuilt (void)
+{
+	return Nav_Ready () && !strcmp (built_map, sv.name) && built_flags == SkipFlags ();
 }
 
 /* the graph of the map being played, made now if there is none */
@@ -178,9 +185,26 @@ static qboolean Ready (void)
 		Con_Printf ("Only while this machine runs a map\n");
 		return false;
 	}
-	if (Nav_Ready () && !strcmp (built_map, sv.name) && built_flags == SkipFlags ())
-		return true;
-	return Build ();
+	return IsBuilt () || Build ();
+}
+
+/* for the bots: a number that changes with the graph, 0 = this map has none.
+ * One that can't be made is tried once a map, not once a frame */
+int HL_NavGraph (void)
+{
+	static char	failed_map[MAX_QPATH];
+
+	if (IsBuilt ())
+		return built_count;
+	if (!strcmp (failed_map, sv.name))
+		return 0;
+	if (Build ())
+	{
+		failed_map[0] = 0;
+		return built_count;
+	}
+	q_strlcpy (failed_map, sv.name, sizeof(failed_map));
+	return 0;
 }
 
 

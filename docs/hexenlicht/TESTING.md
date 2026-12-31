@@ -1457,11 +1457,54 @@ the same matches before and after the fixes:
 
 "In clear sight" counts an enemy behind the bot's back too.
 
+Since 11.6 bots follow routes, see [below](#bots-on-routes-116); the numbers
+above are from before.
+
 Known limits: with `teamplay` all bots are in the first team (they join
 without colours) and don't fight each other. A fight can still push a bot into
-lava or water, which it then leaves by the shortest way. Bots don't dive for
-items. On ravdm5 one that wants to reach an enemy across the slime can run to
-and fro at its edge for up to half a minute.
+lava or water, which it then leaves by the shortest way.
+
+## Bots on routes (11.6)
+
+In the game, or `hexenlicht.exe -dedicated 4 +map ravdm1` joined from `glh2.exe`:
+
+1. The first `bot_add` on a map pauses the game for a moment (`nav: ravdm1's
+   routes made in ...`).
+2. `bot_info`: a bot with weapon 1 "collects wp_weapon2" or another weapon, and
+   goes there without wandering; follow it over jumps, stairs and lifts.
+3. Take the weapon it goes for: it goes on to another when it sees the empty
+   spot, not before.
+4. `ravdm5`: stand across the slime: the bot comes around instead of running to
+   and fro.
+
+Measured as for 11.5: matches of 10 minutes, four bots, before (11.5) and after,
+six of each map and skill (kills of all four together, per match):
+
+| Skill, map | kills | armed | to arm, s | to and fro |
+|---|---|---|---|---|
+| 1, ravdm1 | 18 → 48 | 74 % → 70 % | 20 / 59 → 6 / 25 | 0.4 % → 0.4 % |
+| 1, ravdm2 | 27 → 46 | 43 % → 76 % | 23 / 97 → 7 / 21 | 0.0 % → 0.2 % |
+| 1, ravdm3 | 60 → 67 | 46 % → 61 % | 4 / 23 → 4 / 25 | 0.6 % → 0.9 % |
+| 1, ravdm4 | 75 → 80 | 59 % → 61 % | 7 / 19 → 7 / 19 | 0.0 % → 0.5 % |
+| 1, ravdm5 | 40 → 68 | 41 % → 64 % | 0 / 7 → 5 / 20 | 13.1 % → 1.5 % |
+| 2, ravdm1 | 31 → 84 | 67 % → 58 % | 14 / 61 → 6 / 21 | 1.4 % → 0.3 % |
+| 2, ravdm2 | 38 → 77 | 37 % → 67 % | 11 / 90 → 7 / 16 | 0.1 % → 0.4 % |
+| 2, ravdm3 | 90 → 94 | 46 % → 52 % | 3 / 9 → 3 / 14 | 0.5 % → 0.7 % |
+| 2, ravdm4 | 102 → 111 | 52 % → 54 % | 5 / 17 → 5 / 14 | 0.2 % → 0.5 % |
+| 2, ravdm5 | 49 → 91 | 44 % → 62 % | 0 / 6 → 4 / 16 | 19.1 % → 2.1 % |
+
+"Armed" is the share of its life a bot has weapon 2, 3 or 4; "to arm" the
+seconds from a spawn to the first of them, median / 90th percentile, of the
+lives that got one; "to and fro" the share of time a bot stays within 200 x 200
+units for 8 s.
+
+Pickups counted in the same matches at skill 1: of the items the bots know,
+all but one (NAVIGATION.md "Not covered") are taken. Those that hang in the air
+or lie under `ravdm1`'s sheet of lava took a jump or a fall: `ravdm1`'s
+`wp_weapon3` about 12 times a match (never before), its Tome of Power and its Icon of the
+Defender (two buttons, a trapdoor and a teleporter) 4 times each,
+`ravdm2`'s two halves of weapon 4 in the gaps 13 times (before: 1 to 3, by
+accident).
 
 ## Bot routes (11.3)
 

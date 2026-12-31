@@ -23,7 +23,7 @@ Read only what the task needs.
 | Making a texture pack with AI tools: setup, the manifest of material descriptions, the pipeline (5.8) | [tools/hexenlicht/texpack/README.md](tools/hexenlicht/texpack/README.md) |
 | Art direction of the texture pack (E9): the rules, each hub's style and families (9.3) | [docs/hexenlicht/STYLE.md](docs/hexenlicht/STYLE.md) |
 | Effects checklist: every effect of both games, its state, the story that owns it (E6) | [docs/hexenlicht/EFFECTS.md](docs/hexenlicht/EFFECTS.md) |
-| Bot routes: how they are generated, the commands, what they don't cover (E11) | [docs/hexenlicht/NAVIGATION.md](docs/hexenlicht/NAVIGATION.md) |
+| Bot routes: how they are generated and followed, the commands, what they don't cover (E11) | [docs/hexenlicht/NAVIGATION.md](docs/hexenlicht/NAVIGATION.md) |
 | Testing: scripted runs, screenshots, pixel regression, check commands, maps | [docs/hexenlicht/TESTING.md](docs/hexenlicht/TESTING.md), tools in [tools/hexenlicht](tools/hexenlicht/README.md) |
 | Development setup: Vulkan SDK, game data, CLion | [docs/hexenlicht/SETUP.md](docs/hexenlicht/SETUP.md) |
 | DLSS for players: NVIDIA's files, turning it on | [docs/hexenlicht/DLSS.md](docs/hexenlicht/DLSS.md) |

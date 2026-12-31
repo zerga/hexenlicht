@@ -54,6 +54,7 @@
 #define MAX_ENTS	2048
 #define MAX_MOVERS	256
 #define MAX_ACTS	64
+#define MAX_PAIRS	8
 #define HASH_SIZE	4096
 #define MAX_KEY		64
 #define MAX_BLOCKS	512
@@ -75,6 +76,7 @@
 #define CAREFUL_SPEED	100.0f		/* beside a drop */
 #define SWIM_SPEED	140.0f		/* 0.7 of walking */
 #define FRAME		0.02f
+#define SHEET_FRAMES	6		/* to fall through a thin sheet of lava: it burns every 0.5 s */
 #define FOREVER		1e9f
 
 #define CONTENTS_EMPTY_	-1
@@ -143,6 +145,10 @@ typedef struct
 
 typedef struct { int act, next; } actuse_t;
 
+/* a door that is only held open for a while, and a trapdoor behind it: two
+ * buttons, one after the other */
+typedef struct { int first, then; } actpair_t;
+
 #define ALL_OPEN	-2
 
 /* the lift that isn't at its rest for a trace: -1 = all at rest */
@@ -158,6 +164,7 @@ typedef struct
 	int		floor;		/* mover stood on, -1 = none */
 	int		tele;		/* the entity */
 	int		wet;
+	int		passed;		/* nav.aim */
 	float		seconds;
 } move_t;
 
@@ -171,6 +178,8 @@ static struct
 	int		num_movers;
 	act_t		acts[MAX_ACTS];
 	int		num_acts;
+	actpair_t	pairs[MAX_PAIRS];
+	int		num_pairs;
 	unsigned char	opens[MAX_ACTS][MAX_MOVERS];
 	float		delay[MAX_ACTS][MAX_MOVERS];	/* from the button to the mover starting */
 	node_t		*nodes;
@@ -186,6 +195,7 @@ static struct
 	int		teleports[MAX_ENTS], num_teleports;
 	unsigned char	liquid[LIQUID_COLUMNS][LIQUID_COLUMNS];	/* columns with a liquid in them */
 	int		through;	/* a trapdoor that is open for the traces, -1 = none, or ALL_OPEN */
+	const float	*aim;		/* Fly notes whether it passes this place, NULL = none */
 	int		full;		/* ran out of points */
 	int		ignored;	/* trains, crushers, pushes: not looked at */
 } nav;
@@ -802,12 +812,19 @@ static void Walk (const config_t *cfg, const float *from, const float *to, move_
 	m->kind = END_REACHED;
 }
 
+/* does the player's box at p take an item that hangs there, with something to spare? */
+static int Passes (const float *p, const float *item)
+{
+	return fabsf (p[0] - item[0]) <= HALF + 4 && fabsf (p[1] - item[1]) <= HALF + 4
+		&& p[2] + TALL >= item[2] + 6 && p[2] <= item[2] - 6;
+}
+
 /* through the air, or out of the water (climb) */
 static void Fly (const config_t *cfg, const float *from, const float *dir, float speed, float rise, int climb, move_t *m)
 {
 	float		vel[3], next[3];
 	nav_trace_t	t;
-	int		hit, i, feet, waist;
+	int		hit, i, feet, waist, burnt = 0;
 
 	StartMove (m, from);
 	feet = ContentsAt (from, 1);
@@ -833,11 +850,15 @@ static void Fly (const config_t *cfg, const float *from, const float *dir, float
 		/* nothing at the feet: nothing above them either (a liquid's
 		 * surface is up) */
 		waist = feet <= CONTENTS_WATER_ ? ContentsAt (m->pos, WAIST) : feet;
+		if ((feet == CONTENTS_LAVA_ || feet == CONTENTS_SLIME_) && waist != CONTENTS_LAVA_ && waist != CONTENTS_SLIME_ && vel[2] < 0 && t.fraction == 1 && ++burnt <= SHEET_FRAMES)
+			feet = waist = CONTENTS_EMPTY_;	/* maybe only a sheet with a room below it: that burns once */
 		if (DeadlyIn (m->pos, feet, waist))
 		{
 			m->kind = END_BAD;
 			return;
 		}
+		if (nav.aim && Passes (m->pos, nav.aim))
+			m->passed = 1;
 		m->tele = TeleportAt (m->pos);
 		if (m->tele >= 0)
 		{
@@ -852,6 +873,8 @@ static void Fly (const config_t *cfg, const float *from, const float *dir, float
 			{
 				m->floor = hit;
 				m->wet = Wet (m->pos);
+				if (burnt)
+					m->seconds += 3;	/* not without a reason */
 				m->kind = END_REACHED;
 				return;
 			}
@@ -1067,13 +1090,33 @@ static int NodeAt (const config_t *cfg, const move_t *m)
 	return AddNode (m->pos, mover);
 }
 
+static int IsItem (const ent_t *e);
+
+/* does a player's box at p take a hanging item? */
+static int HangingAt (const float *p)
+{
+	int	i;
+
+	for (i = 0; i < nav.num_ents; i++)
+	{
+		float	at[3];
+
+		if (!(nav.ents[i].flags & 1) || !IsItem (&nav.ents[i]))
+			continue;
+		Set (at, nav.ents[i].origin[0], nav.ents[i].origin[1], nav.ents[i].origin[2] + 6);
+		if (Passes (p, at))
+			return 1;
+	}
+	return 0;
+}
+
 /* where a teleporter puts the player, as a point; -1 = nowhere to stand */
 static int TeleportNode (int tele)
 {
 	config_t	rest;
 	move_t		m;
 	float		p[3];
-	int		dest = FindTarget (nav.ents[tele].target, NULL), floor;
+	int		dest = FindTarget (nav.ents[tele].target, NULL), floor, n, to;
 
 	if (dest < 0)
 		return -1;
@@ -1081,6 +1124,27 @@ static int TeleportNode (int tele)
 	Set (p, nav.ents[dest].origin[0], nav.ents[dest].origin[1], nav.ents[dest].origin[2]);
 	if (Is (&nav.ents[dest], "info_teleport_destination"))
 		p[2] += 27;		/* triggers.hc */
+	if ((nav.ents[dest].flags & 1) && !Wet (p) && HangingAt (p))
+	{	/* past an item in the air: a point of its own there, and down from it */
+		n = FindNode (p, -1, 0, 1, 1);
+		if (n >= 0)
+			return n;
+		if (DropToFloor (&rest, p, 4096, m.pos, &floor) && !Deadly (m.pos))
+		{
+			StartMove (&m, p);
+			DropToFloor (&rest, p, 4096, m.pos, &floor);
+			m.kind = END_REACHED;
+			to = NodeAt (&rest, &m);
+			n = (to >= 0) ? AddNode (p, -1) : -1;
+			if (n >= 0)
+			{
+				nav.nodes[n].ground = 0;
+				nav.nodes[n].expanded = 1;
+				AddLink (n, to, NAV_FALL, 0, 1, -1);
+				return n;
+			}
+		}
+	}
 	StartMove (&m, p);
 	if (Wet (p))
 		m.wet = 1;
@@ -1750,6 +1814,55 @@ static void FindActs (void)
 	}
 }
 
+static int Thin (int mover)
+{
+	const ent_t	*e = &nav.ents[nav.movers[mover].ent];
+
+	return e->maxs[2] - e->mins[2] <= 32;
+}
+
+/* a button for a trapdoor whose way in is a door that another one opens */
+static void FindPairs (void)
+{
+	int	a, b, i, j, k, near_by;
+
+	for (a = 0; a < nav.num_acts; a++)
+	{
+		for (b = 0; b < nav.num_acts; b++)
+		{
+			near_by = 0;
+			for (i = 0; i < nav.num_movers && !near_by; i++)
+			{
+				const mover_t	*trap = &nav.movers[i];
+				const ent_t	*e = &nav.ents[trap->ent];
+
+				if (a == b || !nav.opens[b][i] || nav.opens[a][i] || trap->kind != MOVER_DOOR || trap->gives_way ||
+					trap->wait == FOREVER || !Thin (i))
+					continue;
+				for (j = 0; j < nav.num_movers && !near_by; j++)
+				{
+					const ent_t	*f = &nav.ents[nav.movers[j].ent];
+
+					if (!nav.opens[a][j] || nav.opens[b][j] || nav.movers[j].kind != MOVER_DOOR || nav.movers[j].wait == FOREVER)
+						continue;
+					for (k = 0; k < 3 && e->mins[k] - 64 < f->maxs[k] && e->maxs[k] + 64 > f->mins[k]; k++)
+						;
+					near_by = (k == 3);
+				}
+			}
+			if (!near_by)
+				continue;
+			if (nav.num_pairs == MAX_PAIRS)
+			{
+				Print ("nav: more than %d pairs of buttons, the rest left out\n", MAX_PAIRS);
+				return;
+			}
+			nav.pairs[nav.num_pairs].first = a;
+			nav.pairs[nav.num_pairs++].then = b;
+		}
+	}
+}
+
 /* which points a button can be used from */
 static void LinkActs (void)
 {
@@ -1914,13 +2027,20 @@ static int SpawnHere (const ent_t *e, int any)
 	return any ? IsSpawn (e) : Is (e, "info_player_start");
 }
 
-/* an item's box once it has dropped to the floor */
+/* an item's box once it has dropped to the floor. One with the spawnflag
+ * FLOATING hangs where it is, without a size (PlaceItem, items.hc) */
 static void ItemBox (const ent_t *e, float *mins, float *maxs)
 {
 	float	p[3];
 	int	i;
 
 	Copy (e->origin, p);
+	if (e->flags & 1)
+	{
+		Set (mins, p[0] - 8, p[1] - 8, p[2] + 6);
+		Set (maxs, p[0] + 8, p[1] + 8, p[2] + 6);
+		return;
+	}
 	for (i = 0; i < 128 && nav.h.contents (p) != CONTENTS_SOLID_; i++)
 		p[2] -= 4;
 	if (i == 0 || i == 128)
@@ -1941,25 +2061,120 @@ static void ItemBox (const ent_t *e, float *mins, float *maxs)
 	Set (maxs, p[0] + 8, p[1] + 8, p[2] + 32);
 }
 
-/* a point that touches the item; -1 = none */
+static int NodeNear (const float *pos, int leaving);
+
+/* how well a player's box that jumps from a, dir times speed, passes through a
+ * box: the distance of the middles, < 0 = not, or only just. dir NULL: straight up */
+static float LeapPast (const float *a, const float *dir, float speed, float rise, float end, const float *mid)
+{
+	float	p[3], t, d, best = -1;
+
+	for (t = 0; ; t += FRAME)
+	{
+		p[0] = a[0] + (dir ? dir[0] * speed * t : 0);
+		p[1] = a[1] + (dir ? dir[1] * speed * t : 0);
+		p[2] = a[2] + rise * t - nav.h.gravity * t * t / 2;
+		if (rise - nav.h.gravity * t < 0 && p[2] <= end)
+			return best;
+		if (!Passes (p, mid))
+			continue;
+		d = Dist2D (p, mid);
+		if (best < 0 || d < best)
+			best = d;
+	}
+}
+
+/* For a box in the air: the point to jump from, and the jump: straight up, or
+ * else toward it and on to a floor behind it. -1 = none */
+int Nav_LeapIn (const float *mins, const float *maxs, nav_leg_t *leap)
+{
+	float	mid[3], top[3], d, best_dist = 1e9f;
+	int	i, hit, best = -1;
+	config_t	cfg;
+	nav_trace_t	tr;
+
+	if (!nav.ready || nav.h.gravity <= 0)
+		return -1;
+	cfg.mover = -1;
+	memset (leap, 0, sizeof(*leap));
+	leap->type = NAV_JUMP;
+	leap->press = leap->mover = -1;
+	Set (mid, (mins[0] + maxs[0]) / 2, (mins[1] + maxs[1]) / 2, (mins[2] + maxs[2]) / 2);
+	for (i = 0; i < nav.num_nodes; i++)
+	{
+		const node_t	*n = &nav.nodes[i];
+
+		if (n->mover >= 0 || !n->ground || n->wet)
+			continue;
+		d = LeapPast (n->pos, NULL, 0, JUMP_SPEED, n->pos[2], mid);
+		if (d < 0 || d >= best_dist)
+			continue;
+		Set (top, n->pos[0], n->pos[1], mid[2] + 6 - TALL);
+		if (top[2] < n->pos[2])
+			top[2] = n->pos[2];
+		Trace (&cfg, n->pos, top, &tr, &hit);
+		if (tr.startsolid || tr.fraction < 1)
+			continue;
+		best_dist = d;
+		best = i;
+		Copy (n->pos, leap->pos);
+	}
+	if (best >= 0)
+		return best;
+	for (i = 0; i < nav.num_nodes; i++)
+	{
+		const node_t	*n = &nav.nodes[i];
+		float		dir[3], back[3], speed, dist = Dist2D (n->pos, mid);
+
+		if (n->mover >= 0 || !n->ground || n->wet || dist < 1 || dist > 300 || dist >= best_dist)
+			continue;
+		Set (dir, (mid[0] - n->pos[0]) / dist, (mid[1] - n->pos[1]) / dist, 0);
+		for (speed = WALK_SPEED; speed <= RUN_SPEED; speed += RUN_SPEED - WALK_SPEED)
+		{
+			move_t	m;
+
+			if (LeapPast (n->pos, dir, speed, JUMP_SPEED, n->pos[2] - 100, mid) < 0)
+				continue;
+			Set (back, n->pos[0] - dir[0] * NAV_RUNUP (speed), n->pos[1] - dir[1] * NAV_RUNUP (speed), n->pos[2]);
+			Walk (&cfg, n->pos, back, &m);
+			if (m.kind != END_REACHED || m.door >= 0)
+				continue;
+			nav.aim = mid;
+			Fly (&cfg, n->pos, dir, speed, JUMP_SPEED, 0, &m);
+			nav.aim = NULL;
+			if (m.kind != END_REACHED || m.door >= 0 || !m.passed ||
+				!LandsAt (&cfg, n->pos, m.pos, NAV_JUMP, speed, -1) || NodeNear (m.pos, 1) < 0)
+				continue;
+			best_dist = dist;
+			best = i;
+			leap->speed = speed;
+			Copy (m.pos, leap->pos);
+			break;
+		}
+	}
+	return best;
+}
+
+/* a point that touches the item, or to jump at it from; -1 = none */
 static int ItemNode (const ent_t *e)
 {
 	float	mins[3], maxs[3], best_dist = 1e9f, d;
 	int	i, best = -1;
+	nav_leg_t	leap;
 
 	ItemBox (e, mins, maxs);
 	for (i = 0; i < nav.num_nodes; i++)
 	{
 		if (nav.nodes[i].mover >= 0 || !Overlaps (nav.nodes[i].pos, mins, maxs, 0))
 			continue;
-		d = Dist2D (nav.nodes[i].pos, e->origin);
+		d = Dist2D (nav.nodes[i].pos, e->origin) + (nav.nodes[i].ground || nav.nodes[i].wet ? 0 : 1000);	/* in the air only if it has to be */
 		if (d < best_dist)
 		{
 			best_dist = d;
 			best = i;
 		}
 	}
-	return best;
+	return (best < 0 && nav.ready && (e->flags & 1)) ? Nav_LeapIn (mins, maxs, &leap) : best;
 }
 
 /* a point at each item no point touches yet, from the ones around it */
@@ -2006,6 +2221,11 @@ static int NodeNear (const float *pos, int leaving)
 	float		best_dist = 1e9f;
 	move_t		m;
 
+	for (i = 0; !leaving && i < nav.num_nodes; i++)
+	{	/* one in the air, at a teleporter's exit */
+		if (nav.nodes[i].mover < 0 && !nav.nodes[i].ground && !nav.nodes[i].wet && Dist (nav.nodes[i].pos, pos) < 1)
+			return i;
+	}
 	cfg.mover = -1;
 	Copy (pos, p);
 	if (!Wet (p))
@@ -2075,6 +2295,7 @@ typedef struct
 {
 	float	seconds;
 	float	pressed;	/* when the button of this state was used */
+	float	before;		/* and the one before it, for a pair */
 	int	from;		/* state before, -1 = start */
 	int	link;		/* -1: used the button */
 	int	heap;		/* its place in the heap, -1 = not in it */
@@ -2128,7 +2349,7 @@ static int HeapPop (void)
 	return top;
 }
 
-static void Reach (int s, float seconds, float pressed, int from, int link)
+static void Reach (int s, float seconds, float pressed, float before, int from, int link)
 {
 	state_t	*st = &search.st[s];
 
@@ -2136,6 +2357,7 @@ static void Reach (int s, float seconds, float pressed, int from, int link)
 		return;
 	st->seconds = seconds;
 	st->pressed = pressed;
+	st->before = before;
 	st->from = from;
 	st->link = link;
 	if (st->heap < 0)
@@ -2146,9 +2368,23 @@ static void Reach (int s, float seconds, float pressed, int from, int link)
 	HeapUp (st->heap);
 }
 
-/* the button of a layer of the search, -1 = none */
+/* no button; each, twice (see Search); the pairs */
+static int NumLayers (void)
+{
+	return nav.num_acts * 2 + 1 + nav.num_pairs;
+}
+
+/* the pair of a layer, NULL = none */
+static const actpair_t *LayerPair (int layer)
+{
+	return layer > nav.num_acts * 2 ? &nav.pairs[layer - nav.num_acts * 2 - 1] : NULL;
+}
+
+/* the button of a layer of the search, the last one used, -1 = none */
 static int LayerAct (int layer)
 {
+	if (LayerPair (layer))
+		return LayerPair (layer)->then;
 	return layer ? (layer - 1) % nav.num_acts : -1;
 }
 
@@ -2157,7 +2393,7 @@ static int LayerAct (int layer)
 static float Arrive (const link_t_ *l, int from, float now, int act, float pressed)
 {
 	const mover_t	*m;
-	float		since = now - pressed, open, window;
+	float		since = now - pressed, open, window, through;
 	int		on, top = nav.nodes[l->to].rest_on;
 
 	/* a lift resting up, or a trapdoor: gone once it was called, and a lift
@@ -2174,7 +2410,8 @@ static float Arrive (const link_t_ *l, int from, float now, int act, float press
 	if (top >= 0 && l->type != NAV_RIDE && act >= 0 && nav.opens[act][top])
 	{
 		m = &nav.movers[top];
-		if (m->wait == FOREVER || since < nav.delay[act][top] + m->travel + m->wait + m->back)
+		if (since + l->seconds > nav.delay[act][top] &&		/* else it is there before it opens */
+			(m->wait == FOREVER || since < nav.delay[act][top] + m->travel + m->wait + m->back))
 			return FOREVER;
 	}
 	if (l->mover < 0)
@@ -2200,7 +2437,11 @@ static float Arrive (const link_t_ *l, int from, float now, int act, float press
 		window = m->wait == FOREVER ? FOREVER : open + m->wait;
 		if (since < open)
 			since = open;
-		return since + l->seconds <= window ? pressed + since + l->seconds : FOREVER;
+		/* a trapdoor has to be open only until it is through, not until it lands */
+		through = l->seconds;
+		if ((l->type == NAV_FALL || (l->type == NAV_TELEPORT && l->enter == NAV_FALL)) && through > 0.6f && Thin (l->mover))
+			through = 0.6f;
+		return since + through <= window ? pressed + since + l->seconds : FOREVER;
 	}
 	return now + l->seconds + (m->kind == MOVER_BREAK ? 1.0f : m->travel);
 }
@@ -2219,7 +2460,7 @@ static void SearchFree (void)
  * would have shut the door again by the time the first way gets there */
 static int Search (int from, int to)
 {
-	int	states = nav.num_nodes * (nav.num_acts * 2 + 1), i;
+	int	states = nav.num_nodes * NumLayers (), i;
 
 	if (search.size < states)
 	{
@@ -2240,11 +2481,12 @@ static int Search (int from, int to)
 		search.st[i].heap = -1;
 	}
 	search.num = 0;
-	Reach (from, 0, 0, -1, -1);
+	Reach (from, 0, 0, 0, -1, -1);
 	while (search.num)
 	{
-		int	s = HeapPop (), n = s % nav.num_nodes, layer = s / nav.num_nodes, act = LayerAct (layer), l;
-		float	now = search.st[s].seconds, pressed = search.st[s].pressed;
+		int	s = HeapPop (), n = s % nav.num_nodes, layer = s / nav.num_nodes, act = LayerAct (layer), l, i;
+		float	now = search.st[s].seconds, pressed = search.st[s].pressed, before = search.st[s].before;
+		const actpair_t	*pair = LayerPair (layer);
 
 		if (n == to)
 			return s;
@@ -2253,16 +2495,28 @@ static int Search (int from, int to)
 			int	a = nav.uses[l].act;
 
 			if (a != act)
-				Reach (n + (a + 1) * nav.num_nodes, now + 0.3f, now + 0.3f, s, -1);
+				Reach (n + (a + 1) * nav.num_nodes, now + 0.3f, now + 0.3f, 0, s, -1);
+			/* not both from one point: a leg has one button */
+			for (i = 0; !pair && search.st[s].link >= 0 && i < nav.num_pairs; i++)
+			{
+				if (nav.pairs[i].first == act && nav.pairs[i].then == a)
+					Reach (n + (nav.num_acts * 2 + 1 + i) * nav.num_nodes, now + 0.3f, now + 0.3f, pressed, s, -1);
+			}
 			if (nav.acts[a].last == n && layer != nav.num_acts + a + 1)
-				Reach (n + (nav.num_acts + a + 1) * nav.num_nodes, now + 0.3f, now + 0.3f, s, -1);
+				Reach (n + (nav.num_acts + a + 1) * nav.num_nodes, now + 0.3f, now + 0.3f, 0, s, -1);
 		}
 		for (l = nav.nodes[n].links; l >= 0; l = nav.links[l].next)
 		{
-			float	t = Arrive (&nav.links[l], n, now, act, pressed);
+			const link_t_	*k = &nav.links[l];
+			float		t;
 
+			/* a pair: the door the first one opened, if the second doesn't */
+			if (pair && k->mover >= 0 && !nav.opens[act][k->mover] && nav.opens[pair->first][k->mover])
+				t = Arrive (k, n, now, pair->first, before);
+			else
+				t = Arrive (k, n, now, act, pressed);
 			if (t < FOREVER)
-				Reach (nav.links[l].to + layer * nav.num_nodes, t, pressed, s, l);
+				Reach (k->to + layer * nav.num_nodes, t, pressed, before, s, l);
 		}
 	}
 	return -1;
@@ -2272,7 +2526,7 @@ static int Reached (int node)
 {
 	int	a;
 
-	for (a = 0; node >= 0 && a <= nav.num_acts * 2; a++)
+	for (a = 0; node >= 0 && a < NumLayers (); a++)
 	{
 		if (search.st[node + a * nav.num_nodes].seconds < FOREVER)
 			return 1;
@@ -2297,15 +2551,125 @@ static int ReachedSpawn (int node)
 	return 0;
 }
 
-int Nav_Route (const float *from, const float *to, nav_leg_t *legs, int max, float *seconds)
+int Nav_Point (const float *pos, int leaving)
 {
-	int	a, b, s, t, num = 0, total = 0, press = -1;
+	config_t	cfg;
+	float		floor[3], best_dist = 40, d;
+	int		i, best = -1;
+
+	if (!nav.ready)
+		return -1;
+	cfg.mover = -1;
+	if (!leaving || Wet (pos) || (FloorUnder (&cfg, pos, floor) && pos[2] - floor[2] <= STEP))
+		return NodeNear (pos, leaving);
+	/* it stands on a lift that isn't at its rest */
+	for (i = 0; i < nav.num_nodes; i++)
+	{
+		if (nav.nodes[i].mover < 0 || (d = Dist (nav.nodes[i].pos, pos)) >= best_dist)
+			continue;
+		best_dist = d;
+		best = i;
+	}
+	return best;
+}
+
+int Nav_PointIn (const float *mins, const float *maxs)
+{
+	float	mid[3], best_dist = 1e9f, d;
+	int	i, best = -1;
+
+	if (!nav.ready)
+		return -1;
+	Set (mid, (mins[0] + maxs[0]) / 2, (mins[1] + maxs[1]) / 2, mins[2]);
+	for (i = 0; i < nav.num_nodes; i++)
+	{
+		if (nav.nodes[i].mover >= 0 || !Overlaps (nav.nodes[i].pos, mins, maxs, 0))
+			continue;
+		d = Dist2D (nav.nodes[i].pos, mid) + (nav.nodes[i].ground || nav.nodes[i].wet ? 0 : 1000);
+		if (d < best_dist)
+		{
+			best_dist = d;
+			best = i;
+		}
+	}
+	return best;
+}
+
+void Nav_Times (int from, const int *to, int num, float *seconds)
+{
+	int	i, a;
+
+	for (i = 0; i < num; i++)
+		seconds[i] = -1;
+	if (!nav.ready || from < 0 || from >= nav.num_nodes)
+		return;
+	Search (from, -1);
+	for (i = 0; search.st && i < num; i++)
+	{
+		if (to[i] < 0 || to[i] >= nav.num_nodes)
+			continue;
+		for (a = 0; a < NumLayers (); a++)
+		{
+			float	t = search.st[to[i] + a * nav.num_nodes].seconds;
+
+			if (t < FOREVER && (seconds[i] < 0 || t < seconds[i]))
+				seconds[i] = t;
+		}
+	}
+	SearchFree ();
+}
+
+int Nav_Straight (const float *from, const float *to)
+{
+	config_t	rest;
+	move_t		m;
+	float		end[3];
 
 	if (!nav.ready)
 		return 0;
-	a = NodeNear (from, 1);
-	b = NodeNear (to, 0);
-	if (a < 0 || b < 0)
+	rest.mover = -1;
+	Walk (&rest, from, to, &m);
+	if (m.kind != END_REACHED || m.door >= 0 || m.floor >= 0 || fabsf (m.pos[2] - to[2]) > STEP)
+		return 0;
+	Copy (to, end);
+	return !Narrow (&rest, from, end);
+}
+
+void Nav_Entity (int ent, nav_entity_t *out)
+{
+	const ent_t	*e;
+	int		i;
+
+	memset (out, 0, sizeof(*out));
+	if (!nav.ready || ent < 0 || ent >= nav.num_ents)
+		return;
+	e = &nav.ents[ent];
+	out->model = e->model;
+	out->button = Is (e, "func_button");
+	Copy (e->mins, out->mins);
+	Copy (e->maxs, out->maxs);
+	for (i = 0; i < nav.num_acts; i++)
+	{
+		if (nav.acts[i].ent == ent)
+			out->shoot = nav.acts[i].shoot;
+	}
+	for (i = 0; i < nav.num_movers; i++)
+	{
+		if (nav.movers[i].ent == ent)
+			out->travel = nav.movers[i].travel;
+	}
+}
+
+int Nav_Route (const float *from, const float *to, nav_leg_t *legs, int max, float *seconds)
+{
+	return nav.ready ? Nav_RoutePoints (NodeNear (from, 1), NodeNear (to, 0), legs, max, seconds) : 0;
+}
+
+int Nav_RoutePoints (int a, int b, nav_leg_t *legs, int max, float *seconds)
+{
+	int	s, t, num = 0, total = 0, press = -1;
+
+	if (!nav.ready || a < 0 || b < 0 || a >= nav.num_nodes || b >= nav.num_nodes)
 		return 0;
 	s = Search (a, b);
 	if (s < 0)
@@ -2431,6 +2795,7 @@ int Nav_Build (const nav_host_t *host)
 	ItemNodes ();
 	ExpandAll ();
 	BoardLifts ();
+	FindPairs ();
 	LinkActs ();
 	nav.ready = 1;
 	return 1;

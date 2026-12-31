@@ -1,6 +1,6 @@
 /* sv_botmind.c -- how a bot plays: seeing, aiming, weapons, moving
  *
- * Story 11.5, deathmatch only (in co-op a bot still stands where it
+ * Stories 11.5 and 11.6, deathmatch only (in co-op a bot still stands where it
  * spawned). sv_bot.c calls BotMind_Think once a server frame for a living
  * bot; it writes what a person's client would send, nothing else.
  *
@@ -12,9 +12,14 @@
  *    since (skill 1 up: and during the missile's flight), off by an error
  *    that drifts, turning no faster than the skill allows.
  *  - Weapons: a preference list per class and distance (weapon_order).
- *  - Moving: straight lines only, tested with the player's box so that a
- *    bot doesn't walk off ledges or into lava or deep water. It gets out of
- *    those, and out of a place it is shut in. Routes are a later story.
+ *  - Moving: by routes (sv_botroute.c) to the item with the best value for
+ *    the time it takes, and to an enemy that isn't straight ahead. In a
+ *    fight, and to what lies in sight, in straight lines, tested with the
+ *    player's box so that a bot doesn't walk off ledges or into lava or deep
+ *    water. It gets out of those, and out of a place it is shut in.
+ *  - Knowing: where items belong, as a regular player does (11.6). That one
+ *    is gone it learns by taking it or seeing the empty spot; the skill says
+ *    whether it remembers when it returns.
  *
  * Decisions are taken DECIDE_TIME apart, view and buttons every frame. All
  * times are sv.time: the length of a frame varies.
@@ -35,6 +40,8 @@
 
 #include "quakedef.h"
 #include "sv_botmind.h"
+#include "sv_botroute.h"
+#include "nav.h"
 
 #define	DECIDE_TIME	0.1
 #define	REMEMBER_TIME	3.0	/* an enemy out of sight is looked for this long */
@@ -56,6 +63,17 @@
 #define	BREAK_DIST	40	/* to something that has to be hit */
 #define	BREAK_TIME	6.0	/* then it tries something else */
 #define	REACH		64	/* of a first weapon, from the shot's origin */
+
+#define	MAX_PLACES	256	/* items of a map */
+#define	SETTLE_TIME	3.0	/* sv.time: the items have dropped to the floor */
+#define	CHOOSE_TIME	2.0	/* between two choices of where to go */
+#define	SPOT_DIST	1000	/* an empty spot is noticed this near */
+#define	WORTH_IT	1.3f	/* another goal has to be this much better */
+#define	UNUSED_SHARE	0.25f	/* of the value of an artifact: bots don't use them yet */
+#define	ARM_SECONDS	5	/* unarmed, it runs past an enemy for a weapon this near */
+#define	CHASE_SECONDS	10	/* the longest way to an enemy */
+#define	MAX_FAILS	3	/* routes, each within ... */
+#define	FAIL_TIME	10	/* ... of the last: does without for as long */
 
 /* cl_forwardspeed, cl_sidespeed and cl_movespeedkey of a running client */
 #define	RUN_FORWARD	400
@@ -92,14 +110,15 @@ typedef struct
 	float	fov;		/* degrees */
 	float	sidestep;	/* chance that it sidesteps, drawn anew every second or so */
 	float	respawn;	/* seconds it lies dead */
+	int	remembers;	/* when taken items return: 0 = no, 1 = weapons, 2 = all */
 } botskill_t;
 
 static const botskill_t skills[NUM_BOT_SKILLS] =
 {
-	{ 0.8f, 150, 8, 0,    false, 90,  0.25f, 3.0f },
-	{ 0.5f, 250, 4, 0.5f, false, 100, 0.6f,  2.0f },
-	{ 0.3f, 400, 2, 1,    true,  110, 0.85f, 1.5f },
-	{ 0.2f, 600, 1, 1,    true,  120, 1,     1.0f }
+	{ 0.8f, 150, 8, 0,    false, 90,  0.25f, 3.0f, 0 },
+	{ 0.5f, 250, 4, 0.5f, false, 100, 0.6f,  2.0f, 1 },
+	{ 0.3f, 400, 2, 1,    true,  110, 0.85f, 1.5f, 2 },
+	{ 0.2f, 600, 1, 1,    true,  120, 1,     1.0f, 2 }
 };
 
 #define	WF_MELEE	1
@@ -191,27 +210,28 @@ static const struct
 	const char	*classname;
 	botneed_t	need;
 	float		value;
+	float		back;		/* seconds until it returns (deathmatch 1) */
 } items[] =
 {
-	{ "wp_weapon2",			need_weapon2,		100 },
-	{ "wp_weapon3",			need_weapon3,		100 },
-	{ "wp_weapon4_head",		need_weapon4_head,	60 },
-	{ "wp_weapon4_staff",		need_weapon4_staff,	60 },
-	{ "item_health",		need_health,		40 },
-	{ "item_mana_blue",		need_blue,		40 },
-	{ "item_mana_green",		need_green,		40 },
-	{ "item_mana_both",		need_mana,		40 },
-	{ "item_armor_amulet",		need_amulet,		200 },
-	{ "item_armor_bracer",		need_bracer,		200 },
-	{ "item_armor_breastplate",	need_breastplate,	200 },
-	{ "item_armor_helmet",		need_helmet,		200 },
-	{ "art_HealthBoost",		need_always,		60 },
-	{ "art_SuperHBoost",		need_urn,		100 },
-	{ "art_manaboost",		need_kratermana,	60 },
-	{ "art_tomeofpower",		need_always,		90 },
-	{ "art_haste",			need_always,		50 },
-	{ "art_invisibility",		need_always,		60 },
-	{ "art_invincibility",		need_always,		150 }
+	{ "wp_weapon2",			need_weapon2,		100, 30 },
+	{ "wp_weapon3",			need_weapon3,		100, 30 },
+	{ "wp_weapon4_head",		need_weapon4_head,	60, 30 },
+	{ "wp_weapon4_staff",		need_weapon4_staff,	60, 30 },
+	{ "item_health",		need_health,		40, 30 },
+	{ "item_mana_blue",		need_blue,		40, 30 },
+	{ "item_mana_green",		need_green,		40, 30 },
+	{ "item_mana_both",		need_mana,		40, 30 },
+	{ "item_armor_amulet",		need_amulet,		200, 30 },
+	{ "item_armor_bracer",		need_bracer,		200, 30 },
+	{ "item_armor_breastplate",	need_breastplate,	200, 30 },
+	{ "item_armor_helmet",		need_helmet,		200, 30 },
+	{ "art_HealthBoost",		need_always,		60, 60 },
+	{ "art_SuperHBoost",		need_urn,		100, 60 },
+	{ "art_manaboost",		need_kratermana,	60, 60 },
+	{ "art_tomeofpower",		need_always,		90, 60 },
+	{ "art_haste",			need_always,		50, 60 },
+	{ "art_invisibility",		need_always,		60, 90 },
+	{ "art_invincibility",		need_always,		150, 120 }
 };
 #define	NUM_ITEMS	((int)(sizeof(items) / sizeof(items[0])))
 #define	BACKPACK_VALUE	80
@@ -294,6 +314,8 @@ typedef struct
 	qboolean	exit;		/* the way out of lava or water: */
 	vec3_t		exit_spot;
 	double		exit_time;	/* looked for again then */
+	double		burn_start;	/* in lava or slime since, 0 = no */
+	double		burn_time;	/* the last time it was */
 	double		cross_time;	/* runs there through slime until */
 	double		cross_look;	/* looked for a way through not before */
 	vec3_t		area_origin;	/* it has been around here ... */
@@ -313,9 +335,44 @@ typedef struct
 	double		item_give_up;
 	int		item_avoid;
 	double		item_avoid_time;
+	float		item_score;
+
+	/* where it goes by a route */
+	int		goal;		/* place, -1 = none */
+	float		goal_score;	/* 0 = only to be somewhere */
+	double		goal_time;	/* chosen again then */
+	double		no_goal_time;	/* nothing was found: not looked for before */
+	double		no_arms_time;	/* the same for a weapon near enough */
+	qboolean	routed;		/* the route is followed now */
+	qboolean	chases;		/* it leads to the enemy, not to the goal */
+	double		chase_time;	/* looked for anew then */
+	int		fails;		/* routes that came to nothing, shortly after each other */
+	double		fail_time;	/* the last one */
+	double		no_route_time;	/* does without until */
+	botsteer_t	steer;		/* of this frame */
 } botmind_t;
 
 static botmind_t	minds[MAX_CLIENTS];
+
+/* Where the map's items belong, and what each bot believes. Kept through its
+ * deaths */
+typedef struct
+{
+	int	edict;
+	int	item;		/* in items[] */
+	vec3_t	spot;		/* its middle */
+	int	point;		/* of the graph, -1 = no way there */
+	qboolean leaps;		/* it hangs in the air: with this jump from the point */
+	nav_leg_t leap;
+} place_t;
+
+static place_t		places[MAX_PLACES];
+static int		num_places;
+static int		places_graph;	/* HL_NavGraph's number they were made with */
+static int		places_clients;	/* svs.maxclients then: the edicts' numbers depend on it */
+static double		places_time;
+static double		place_gone[MAX_CLIENTS][MAX_PLACES];	/* not there until, 0 = there */
+static double		place_avoid[MAX_CLIENTS][MAX_PLACES];
 
 /* Where every player was: a bot aims at a moment ago */
 #define	NUM_TRACKS	32
@@ -786,7 +843,7 @@ static void Bot_Leave (botmind_t *mind, qboolean burns)
 	{
 		qboolean	again = (mind->exit_time > 0);
 
-		mind->exit_time = sv.time + (burns ? 0.5 : 3);
+		mind->exit_time = sv.time + 3;
 		if (!burns)
 		{
 			VectorCopy (v->origin, pos);
@@ -797,12 +854,18 @@ static void Bot_Leave (botmind_t *mind, qboolean burns)
 		if (!Bot_FindExit (mind, up, burns ? up + STEP_HEIGHT : CLIMB_HEIGHT + WADE_HEIGHT, again && !burns, 0))
 		{	/* swims on, another way each time */
 			mind->move_yaw = anglemod (mind->move_yaw + 90 + 180 * Bot_Random ());
+			if (burns)
+				mind->exit_time = sv.time + 0.5;
 		}
+		else if (burns)
+			mind->exit_time = sv.time + 0.7 + Bot_FlatDist (v->origin, mind->exit_spot) / 250;
 	}
 	if (mind->exit)
 		mind->move_yaw = anglemod (Bot_YawTo (v->origin, mind->exit_spot));
 	mind->move = true;
-	mind->jump_time = sv.time + 0.2;
+	/* wading, it runs first: a jump from a standstill goes nowhere */
+	if (!burns || v->waterlevel >= 2 || Bot_FlatDist (vec3_origin, v->velocity) > 200 || sv.time - mind->burn_start > 0.6)
+		mind->jump_time = sv.time + 0.2;
 }
 
 /* Shut in by slime (ravdm5): runs through it. It burns, but less than waiting
@@ -979,7 +1042,7 @@ static qboolean Bot_CanStep (const botmind_t *mind, float yaw)
 }
 
 /* Without a goal: ahead until something is in the way, then where there is most
- * room. A later story gives it routes. */
+ * room. Only where the routes don't lead anywhere (sv_botroute.c) */
 static void Bot_Roam (botmind_t *mind)
 {
 	int	i, pass;
@@ -1091,27 +1154,31 @@ ITEMS
 ===============================================================================
 */
 
-/* What an item is worth to the bot now, 0 = nothing */
-static float Bot_ItemValue (const edict_t *ent)
+static int Bot_ItemKind (const edict_t *ent)	/* in items[], -1 = none */
 {
-	const entvars_t	*v = &sv_player->v;
-	const char	*name;
-	int		i, own = v->items, playerclass;
-	float		blue, green, again;
+	const char	*name = PR_GetString (ent->v.classname);
+	int		i;
 
-	if (ent->free || ent->v.solid != SOLID_TRIGGER || !ent->v.modelindex)
-		return 0;	/* a taken item is there without a model until it comes back */
-
-	if (!strcmp (PR_GetString (ent->v.model), "models/bag.mdl"))
-		return BACKPACK_VALUE;
-	name = PR_GetString (ent->v.classname);
 	for (i = 0; i < NUM_ITEMS; i++)
 	{
 		if (!strcmp (name, items[i].classname))
-			break;
+			return i;
 	}
-	if (i == NUM_ITEMS)
-		return 0;
+	return -1;
+}
+
+/* A taken item is there without a model until it comes back */
+static qboolean Bot_ItemThere (const edict_t *ent)
+{
+	return !ent->free && ent->v.solid == SOLID_TRIGGER && ent->v.modelindex;
+}
+
+/* What an item of that kind is worth to the bot now, 0 = nothing */
+static float Bot_KindValue (int i)
+{
+	const entvars_t	*v = &sv_player->v;
+	int		own = v->items, playerclass;
+	float		blue, green, again;
 
 	playerclass = CLAMP(1, (int)v->playerclass, MAX_PLAYER_CLASS) - 1;
 	blue = green = 0;
@@ -1157,8 +1224,20 @@ static float Bot_ItemValue (const edict_t *ent)
 	case need_helmet:
 		return items[i].value * armor_share[playerclass][3] * (1 - v->armor_helmet / 20);
 	default:
-		return items[i].value;
+		return items[i].value * UNUSED_SHARE;
 	}
+}
+
+static float Bot_ItemValue (const edict_t *ent)
+{
+	int	kind;
+
+	if (!Bot_ItemThere (ent))
+		return 0;
+	if (!strcmp (PR_GetString (ent->v.model), "models/bag.mdl"))
+		return BACKPACK_VALUE;
+	kind = Bot_ItemKind (ent);
+	return (kind < 0) ? 0 : Bot_KindValue (kind);
 }
 
 static qboolean Bot_ItemReachable (const botmind_t *mind, edict_t *ent)
@@ -1224,11 +1303,333 @@ static void Bot_FindItem (botmind_t *mind, const botskill_t *skill, float enemy_
 		best = i;
 		best_value = value;
 	}
+	if (best)
+		mind->item_score = best_value;
 	if (best && best != mind->item)
 	{
 		mind->item = best;
 		mind->item_give_up = sv.time + 2 +
 			Bot_FlatDist (sv_player->v.origin, EDICT_NUM(best)->v.origin) / 200;
+	}
+}
+
+/*
+===============================================================================
+
+WHERE TO GO
+
+===============================================================================
+*/
+
+/* Once a level, and again if somebody makes the graph anew */
+static void Bot_FindPlaces (void)
+{
+	int	i, graph;
+
+	if (sv.time < places_time || places_clients != svs.maxclients)
+	{	/* another level */
+		places_clients = svs.maxclients;
+		num_places = 0;
+		places_graph = 0;
+	}
+	places_time = sv.time;
+	graph = HL_NavGraph ();		/* it takes a moment: while the level starts */
+	if (sv.time < SETTLE_TIME)
+		return;
+	if (graph == places_graph)
+		return;
+	places_graph = graph;
+	num_places = 0;
+	memset (place_gone, 0, sizeof(place_gone));
+	memset (place_avoid, 0, sizeof(place_avoid));
+	for (i = 0; i < svs.maxclients; i++)
+	{	/* its points were the old graph's */
+		BotRoute_Clear (i);
+		minds[i].goal = -1;
+		minds[i].routed = minds[i].chases = false;
+	}
+
+	for (i = svs.maxclients + 1; graph && i < sv.num_edicts && num_places < MAX_PLACES; i++)
+	{
+		const edict_t	*ent = EDICT_NUM(i);
+		place_t		*place = &places[num_places];
+		int		j;
+
+		if (ent->free || ent->v.owner)
+			continue;	/* thrown away by a player */
+		place->item = Bot_ItemKind (ent);
+		if (place->item < 0)
+			continue;
+		place->edict = i;
+		for (j = 0; j < 3; j++)
+			place->spot[j] = (ent->v.absmin[j] + ent->v.absmax[j]) / 2;
+		place->point = Nav_PointIn (ent->v.absmin, ent->v.absmax);
+		place->leaps = false;
+		if (place->point < 0)
+		{	/* it hangs in the air */
+			place->point = Nav_LeapIn (ent->v.absmin, ent->v.absmax, &place->leap);
+			place->leaps = (place->point >= 0);
+		}
+		num_places++;
+	}
+}
+
+static qboolean Bot_PlaceFilled (const place_t *place)
+{
+	const edict_t	*ent = EDICT_NUM(place->edict);
+
+	return Bot_ItemThere (ent) && Bot_ItemKind (ent) == place->item;
+}
+
+/* Is that spot in plain view? */
+static qboolean Bot_SeesSpot (const botskill_t *skill, vec3_t spot)
+{
+	vec3_t	eye;
+	float	dist = Bot_FlatDist (sv_player->v.origin, spot);
+
+	if (dist > SPOT_DIST || (dist > 100 && !Bot_InView (spot, skill->fov)))
+		return false;
+	VectorAdd (sv_player->v.origin, sv_player->v.view_ofs, eye);
+	return Bot_TraceLine (eye, spot, MOVE_NOMONSTERS, sv_player).fraction == 1;
+}
+
+/* It finds nothing there */
+static void Bot_NoteEmpty (int slot, int i, const botskill_t *skill)
+{
+	double	*gone = &place_gone[slot][i];
+	int	kind = places[i].item;
+
+	if (deathmatch.integer != 1 && strncmp (items[kind].classname, "art_", 4))
+		*gone = sv.time + 3600;		/* only artifacts come back then */
+	else if (skill->remembers == 2 || (skill->remembers && items[kind].need <= need_weapon4_staff))
+		*gone = sv.time + items[kind].back;
+	else
+		*gone = sv.time + 15 + 45 * Bot_Random ();	/* it guesses */
+}
+
+/* What it sees against what it believes */
+static void Bot_Observe (int slot, const botskill_t *skill)
+{
+	int	i;
+	double	*gone = place_gone[slot];
+
+	for (i = 0; i < num_places; i++)
+	{
+		place_t		*place = &places[i];
+		qboolean	filled = Bot_PlaceFilled (place);
+
+		if (filled == (gone[i] <= sv.time) || !Bot_SeesSpot (skill, place->spot))
+			continue;
+		if (filled)
+			gone[i] = 0;
+		else
+			Bot_NoteEmpty (slot, i, skill);
+	}
+}
+
+/* The place with the best value for the time it takes, and the way there. Only
+ * weapons: for who has none, with an enemy near. False = nothing */
+static qboolean Bot_ChooseGoal (botmind_t *mind, qboolean only_weapons)
+{
+	int		slot = mind - minds, i, best = -1, count = 0, from;
+	float		score, best_score = 0;
+	qboolean	kept;
+	static int	points[MAX_PLACES];
+	static float	seconds[MAX_PLACES];
+	static int	last_frame;
+
+	if (last_frame == host_framecount)
+		return mind->goal >= 0 && mind->routed && !mind->chases && !only_weapons;	/* one bot a frame: it can take some ms */
+	last_frame = host_framecount;
+
+	mind->goal_time = sv.time + CHOOSE_TIME * (0.8 + 0.4 * Bot_Random ());
+	from = -1;
+	if (num_places && (((int)sv_player->v.flags & FL_ONGROUND) || sv_player->v.waterlevel >= 2))
+		from = Nav_Point (sv_player->v.origin, 1);
+	if (from < 0)
+	{	/* in the air, or on the edge of something: from the next step */
+		mind->goal_time = mind->no_goal_time = mind->no_arms_time = sv.time + 0.3;
+		return mind->goal >= 0 && mind->routed && !mind->chases && !only_weapons;
+	}
+	for (i = 0; i < num_places; i++)
+		points[i] = places[i].point;
+	Nav_Times (from, points, num_places, seconds);
+
+	for (i = 0; i < num_places; i++)
+	{
+		if (seconds[i] < 0 || sv.time < place_avoid[slot][i] || place_gone[slot][i] > sv.time + seconds[i])
+			continue;
+		if (only_weapons && (items[places[i].item].need > need_weapon4_staff || seconds[i] > ARM_SECONDS))
+			continue;
+		score = Bot_KindValue (places[i].item);
+		score /= seconds[i] + 2;
+		if (i == mind->goal)
+			score *= WORTH_IT;
+		if (score > best_score)
+		{
+			best = i;
+			best_score = score;
+		}
+	}
+	if (best < 0 && !only_weapons)
+	{	/* it needs nothing: on to some place, where the others may be */
+		if (mind->goal >= 0 && !mind->goal_score && mind->routed && !mind->chases)
+			return true;
+		for (i = 0; i < num_places; i++)
+		{
+			if (seconds[i] > 2 && sv.time >= place_avoid[slot][i] && Bot_Random () * ++count < 1)
+				best = i;
+		}
+	}
+	if (best < 0)
+	{
+		if (only_weapons)
+			mind->no_arms_time = sv.time + 1;
+		else
+			mind->no_goal_time = sv.time + 1;
+		return false;
+	}
+
+	kept = (best == mind->goal && mind->routed && !mind->chases);
+	mind->goal = best;
+	mind->goal_score = best_score;
+	if (kept)
+		return true;
+	mind->chases = false;
+	mind->routed = BotRoute_To (slot, places[best].point, places[best].leaps ? &places[best].leap : NULL);
+	if (!mind->routed)
+	{
+		place_avoid[slot][best] = sv.time + 20;
+		mind->goal = -1;
+	}
+	return mind->routed;
+}
+
+static void Bot_LeaveRoute (botmind_t *mind)
+{
+	mind->routed = mind->chases = false;
+}
+
+/* On the way to the best item. False = there is no way to anything */
+static qboolean Bot_GoCollect (botmind_t *mind, qboolean only_weapons)
+{
+	int	slot = mind - minds;
+
+	if (sv.time < mind->no_route_time)
+		return false;
+	if (mind->goal >= 0 && only_weapons && items[places[mind->goal].item].need > need_weapon4_staff)
+		mind->goal = -1;
+	if (mind->goal >= 0 && place_gone[slot][mind->goal] > sv.time + BotRoute_SecondsLeft (slot) + 1)
+		mind->goal = -1;	/* somebody was quicker */
+	if (mind->goal >= 0 && mind->goal_score && Bot_KindValue (places[mind->goal].item) <= 0)
+		mind->goal = -1;	/* it has that now */
+	if (mind->goal >= 0 && mind->routed && !mind->chases && sv.time < mind->goal_time &&
+			(!only_weapons || BotRoute_SecondsLeft (slot) <= ARM_SECONDS))
+		return true;
+	if (sv.time < (only_weapons ? mind->no_arms_time : mind->no_goal_time))
+		return false;
+	return Bot_ChooseGoal (mind, only_weapons);
+}
+
+/* On the way to where the enemy is, or was last seen */
+static qboolean Bot_Chase (botmind_t *mind)
+{
+	int	slot = mind - minds, point;
+
+	if (sv.time < mind->no_route_time || !num_places)
+		return false;
+	if (sv.time < mind->chase_time)
+		return mind->routed && mind->chases;
+	if (!((int)sv_player->v.flags & FL_ONGROUND) && sv_player->v.waterlevel < 2)
+		return mind->routed && mind->chases;
+	mind->chase_time = sv.time + 0.7;
+	if (mind->routed && mind->chases && BotRoute_Busy (slot))
+		return true;		/* that first */
+	point = Nav_Point (mind->enemy_spot, 0);
+	if (point < 0 || (mind->routed && mind->chases && point == BotRoute_Goal (slot)))
+		return mind->routed && mind->chases;	/* it is in the air, or stands still */
+	if (!BotRoute_To (slot, point, NULL) || BotRoute_SecondsLeft (slot) > CHASE_SECONDS)
+	{
+		BotRoute_Clear (slot);
+		mind->routed = mind->chases = false;
+		mind->chase_time = sv.time + 3;
+		return false;
+	}
+	return mind->routed = mind->chases = true;
+}
+
+/* The frame's step on the way */
+static void Bot_FollowRoute (botmind_t *mind, const botskill_t *skill)
+{
+	const entvars_t	*v = &sv_player->v;
+	int		slot = mind - minds, i;
+	float		run = RUN_FORWARD * ((v->hasted > 0) ? q_min(v->hasted, 1) : 1);
+
+	mind->breaks = 0;
+	switch (BotRoute_Follow (slot, run, &mind->steer))
+	{
+	case route_arrived:
+		mind->fails = 0;
+		if (!mind->chases && mind->goal >= 0)
+		{
+			if (Bot_PlaceFilled (&places[mind->goal]))
+			{	/* it stands in it and doesn't get it, or doesn't need it now */
+				place_avoid[slot][mind->goal] = sv.time + 10;
+			}
+			else if (place_gone[slot][mind->goal] <= sv.time)
+				Bot_NoteEmpty (slot, mind->goal, skill);
+			mind->goal = -1;
+		}
+		Bot_LeaveRoute (mind);
+		break;
+	case route_failed:
+		if (mind->chases)
+			mind->chase_time = sv.time + 3;
+		else if (mind->goal >= 0)
+			place_avoid[slot][mind->goal] = sv.time + 30;
+		mind->goal = -1;
+		if (sv.time - mind->fail_time > FAIL_TIME)
+			mind->fails = 0;
+		mind->fail_time = sv.time;
+		if (++mind->fails >= MAX_FAILS)
+		{
+			mind->no_route_time = sv.time + FAIL_TIME;
+			mind->fails = 0;
+		}
+		Bot_LeaveRoute (mind);
+		break;
+	case route_none:
+		Bot_LeaveRoute (mind);
+		break;
+	case route_follows:
+		mind->move = mind->steer.move;
+		if (mind->move)
+			mind->move_yaw = mind->steer.yaw;
+		if (mind->steer.hit)
+		{
+			const edict_t	*ent = EDICT_NUM(mind->steer.hit);
+			vec3_t		shot;
+
+			VectorCopy (v->origin, shot);
+			shot[2] += SHOT_HEIGHT(v);
+			mind->breaks = mind->steer.hit;
+			mind->want = 0;
+			for (i = 0; i < 3; i++)
+			{
+				float	in = q_min(8, (ent->v.absmax[i] - ent->v.absmin[i]) / 2);
+
+				mind->break_spot[i] = CLAMP(ent->v.absmin[i] + in, shot[i], ent->v.absmax[i] - in);
+			}
+			if (Bot_FlatDist (shot, mind->break_spot) < BREAK_DIST)
+				mind->move = false;
+			else if (!mind->move)
+			{
+				mind->move = true;
+				mind->move_yaw = Bot_YawTo (shot, mind->break_spot);
+				mind->steer.speed = 200;
+			}
+		}
+		break;
 	}
 }
 
@@ -1539,6 +1940,19 @@ THINKING
 ===============================================================================
 */
 
+/* Too far for the weapon it wants, or no way to hit from here for a while (a
+ * grating, a ledge): it has to go nearer */
+static qboolean Bot_OutOfRange (const botmind_t *mind, float dist)
+{
+	const botweapon_t	*weapon = Bot_Weapon (mind->want);
+
+	if (sv.time - q_max(mind->fire_time, mind->seen_since[mind->enemy]) > 2)
+		return true;
+	if (weapon->flags & WF_MELEE)
+		return dist > MELEE_DIST;
+	return weapon->range && dist > weapon->range;
+}
+
 static void Bot_Decide (botmind_t *mind, const botskill_t *skill)
 {
 	const entvars_t	*v = &sv_player->v;
@@ -1546,10 +1960,29 @@ static void Bot_Decide (botmind_t *mind, const botskill_t *skill)
 	qboolean	unarmed;
 	botedge_t	edge;
 	qboolean	burns = Bot_Burns (v->origin), deep, shut_in, breakable, fights;
+	qboolean	followed = mind->routed, walkable = true;
+	int		slot = mind - minds;
 	vec3_t		floor_spot;
 	trace_t		trace;
 
 	Bot_Look (mind, skill);
+	Bot_Observe (slot, skill);
+
+	if (burns)
+	{
+		if (!mind->burn_start)
+			mind->burn_start = sv.time;
+		mind->burn_time = sv.time;
+	}
+	else if (!((int)v->flags & FL_ONGROUND) && sv.time - mind->burn_time < 1.5 && mind->burn_time)
+		burns = true;		/* jumping out of it */
+	else
+		mind->burn_start = 0;
+	if (mind->routed && BotRoute_Leaps (slot) && !((int)v->flags & FL_ONGROUND) && v->waterlevel < 2)
+	{	/* its way falls through a sheet of it */
+		burns = false;
+		mind->burn_time = mind->burn_start = 0;
+	}
 
 	deep = Bot_Deep (v->origin);
 	if (!deep && v->waterlevel >= 2 && v->watertype == CONTENTS_WATER && !((int)v->flags & FL_ONGROUND))
@@ -1560,6 +1993,10 @@ static void Bot_Decide (botmind_t *mind, const botskill_t *skill)
 					MOVE_NOMONSTERS, sv_player);
 		deep = (trace.fraction == 1 || Bot_Deep (trace.endpos));
 	}
+	if (mind->routed && !burns && BotRoute_Swims (slot))
+		deep = false;		/* the way leads through it */
+	if (mind->routed)
+		mind->area_time = 0;	/* it knows a way */
 	/* an enemy it can't get at doesn't keep it where it is shut in */
 	fights = (mind->enemy_visible &&
 			(sv.time - mind->fire_time < 2 || sv.time - mind->area_time < 2 * SHUT_IN_TIME));
@@ -1591,11 +2028,18 @@ static void Bot_Decide (botmind_t *mind, const botskill_t *skill)
 	else if (mind->want == 0)
 		Bot_ChooseWeapon (mind, 400);	/* ready for the next one */
 
+	if (mind->enemy >= 0 && dist > 48)
+		walkable = fabs (mind->enemy_spot[2] - v->origin[2]) < 100 &&
+				Bot_WalkDist (mind, Bot_YawTo (v->origin, mind->enemy_spot), dist, MAX_DROP, NULL) >= dist - 40;
+
 	unarmed = !((int)v->items & (IT_WEAPON2 | IT_WEAPON3 | IT_WEAPON4));
 	if (mind->enemy_visible && !unarmed)
 		mind->item = 0;
 	else
 		Bot_FindItem (mind, skill, mind->enemy_visible ? dist : 0);
+
+	if (mind->routed && !burns && BotRoute_Leaps (slot))
+		return;		/* lands first; it can shoot meanwhile */
 
 	breakable = (shut_in && !fights && !burns && !deep && Bot_FindBreakable (mind));
 	if (!deep && !breakable && !fights && sv.time >= mind->open_time && Bot_Cross (mind))
@@ -1615,36 +2059,67 @@ static void Bot_Decide (botmind_t *mind, const botskill_t *skill)
 		mind->state = bot_escape;
 		Bot_GoThrough (mind);
 	}
-	else if (mind->item)
+	else if (mind->item && (!mind->routed || mind->chases || mind->goal < 0 || mind->item_score > mind->goal_score ||
+			Bot_KindValue (places[mind->goal].item) <= 0))
 	{
 		edict_t	*ent = EDICT_NUM(mind->item);
 
 		mind->state = bot_collect;
+		mind->routed = false;
 		if (!Bot_Steer (mind, Bot_YawTo (v->origin, ent->v.origin),
 				Bot_FlatDist (v->origin, ent->v.origin), MAX_DROP))
 			mind->item_give_up = 0;
 	}
+	else if (mind->enemy_visible && unarmed && (dist > 300 || !walkable) && Bot_GoCollect (mind, true))
+	{
+		mind->state = bot_collect;
+		mind->item = 0;
+	}
+	else if (mind->enemy_visible && !walkable && Bot_OutOfRange (mind, dist) && (Bot_Chase (mind) || Bot_GoCollect (mind, false)))
+		mind->state = mind->chases ? bot_fight : bot_collect;
 	else if (mind->enemy_visible)
 	{
 		mind->state = bot_fight;
+		mind->routed = false;
 		Bot_FightMove (mind, skill, Bot_Weapon (mind->want));
 	}
 	else if (mind->enemy >= 0)
 	{
 		mind->state = bot_search;
-		if (dist < 48 || !Bot_Steer (mind, Bot_YawTo (v->origin, mind->enemy_spot), dist, MAX_DROP))
+		if (!walkable && Bot_Chase (mind))
+			;
+		else if (dist < 48 || !Bot_Steer (mind, Bot_YawTo (v->origin, mind->enemy_spot), dist, MAX_DROP))
 		{	/* on, the way it went */
 			mind->enemy = -1;
 			mind->roam_yaw = mind->enemy_yaw;
 			mind->roam_time = sv.time + 2;
+			mind->routed = false;
 		}
+		else
+			mind->routed = false;
+	}
+	else if (Bot_GoCollect (mind, false))
+	{
+		mind->state = bot_collect;
+		mind->item = 0;
 	}
 	else
 	{
 		mind->state = bot_roam;
+		mind->routed = false;
 		Bot_Roam (mind);
 	}
 
+	if (mind->state == bot_escape)
+		mind->routed = false;
+	if (mind->routed)
+	{
+		mind->open_time = 0;
+		if (mind->steer.plain && followed)
+			Bot_CheckStuck (mind);
+		return;		/* the rest frame by frame */
+	}
+	mind->breaks = (mind->state == bot_escape) ? mind->breaks : 0;
 	if (mind->state != bot_escape)
 		Bot_Brake (mind);
 	Bot_CheckStuck (mind);
@@ -1655,6 +2130,19 @@ static void Bot_Move (const botmind_t *mind)
 	entvars_t	*v = &sv_player->v;
 	float		angle, scale;
 
+	if (mind->routed)
+	{	/* exact speeds: jumps and ledges depend on them */
+		if (mind->move)
+		{
+			angle = Bot_AngleDelta (mind->move_yaw, v->v_angle[YAW]) * (M_PI / 180);
+			host_client->cmd.forwardmove = mind->steer.speed * cos (angle);
+			host_client->cmd.sidemove = -mind->steer.speed * sin (angle);
+		}
+		host_client->cmd.upmove = mind->steer.up;
+		if (mind->steer.jump || (mind->steer.plain && sv.time < mind->jump_time))
+			v->button2 = 1;
+		return;
+	}
 	/* the client puts the player's speed into its movement (CL_BaseMove): no
 	 * running on top of Haste */
 	scale = (v->hasted > 0) ? v->hasted : 1;
@@ -1730,12 +2218,15 @@ void BotMind_Think (int slot)
 		mind->press_time = mind->switch_time = 0;
 		return;
 	}
+	Bot_FindPlaces ();
 
 	if (sv.time >= mind->decide_time)
 	{
 		mind->decide_time = sv.time + DECIDE_TIME;
 		Bot_Decide (mind, skill);
 	}
+	if (mind->routed)
+		Bot_FollowRoute (mind, skill);
 	Bot_DriftError (mind, skill);
 
 	/* a sheep keeps its weapon but can't use it */
@@ -1746,6 +2237,11 @@ void BotMind_Think (int slot)
 	{	/* out of the water first */
 		mind->press_time = 0;
 		Bot_Turn (skill->turn, 0, mind->move_yaw);
+	}
+	else if (mind->routed && mind->steer.face)
+	{
+		mind->press_time = 0;
+		Bot_Turn (GLANCE_TURN * skill->turn, 0, mind->move_yaw);
 	}
 	else if (mind->enemy >= 0 && mind->enemy_visible && !mind->breaks)
 	{
@@ -1789,6 +2285,8 @@ void BotMind_Think (int slot)
 void BotMind_Join (int slot, int skill)
 {
 	minds[slot].skill = skill;
+	memset (place_gone[slot], 0, sizeof(place_gone[slot]));
+	memset (place_avoid[slot], 0, sizeof(place_avoid[slot]));
 	BotMind_Spawn (slot);
 }
 
@@ -1800,6 +2298,8 @@ void BotMind_Spawn (int slot)
 	memset (mind, 0, sizeof(*mind));
 	mind->skill = skill;
 	mind->enemy = -1;
+	mind->goal = -1;
+	BotRoute_Clear (slot);
 	mind->side = 1;
 	mind->roam_yaw = mind->look_yaw = svs.clients[slot].edict->v.angles[YAW];
 	mind->decide_time = sv.time + DECIDE_TIME * Bot_Random ();	/* not all in one frame */
@@ -1831,7 +2331,9 @@ void BotMind_Print (int slot)
 		;
 	Con_Printf ("%s%s%s, weapon %i, health %i, mana %i/%i\n",
 		deathmatch.integer ? state_names[mind->state] : "stands",
-		(mind->enemy >= 0) ? " " : "", (mind->enemy >= 0) ? svs.clients[mind->enemy].name : "",
+		(mind->enemy >= 0 || (mind->routed && mind->goal >= 0)) ? " " : "",
+		(mind->enemy >= 0) ? svs.clients[mind->enemy].name :
+			(mind->routed && mind->goal >= 0) ? items[places[mind->goal].item].classname : "",
 		i + 1, (int)v->health, (int)v->bluemana, (int)v->greenmana);
 }
 
