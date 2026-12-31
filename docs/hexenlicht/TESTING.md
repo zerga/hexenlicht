@@ -1482,12 +1482,12 @@ six of each map and skill (kills of all four together, per match):
 
 | Skill, map | kills | armed | to arm, s | to and fro |
 |---|---|---|---|---|
-| 1, ravdm1 | 18 → 50 | 74 % → 66 % | 20 / 59 → 9 / 27 | 0.4 % → 0.2 % |
+| 1, ravdm1 | 18 → 48 | 74 % → 70 % | 20 / 59 → 6 / 25 | 0.4 % → 0.4 % |
 | 1, ravdm2 | 27 → 46 | 43 % → 76 % | 23 / 97 → 7 / 21 | 0.0 % → 0.2 % |
 | 1, ravdm3 | 60 → 67 | 46 % → 61 % | 4 / 23 → 4 / 25 | 0.6 % → 0.9 % |
 | 1, ravdm4 | 75 → 80 | 59 % → 61 % | 7 / 19 → 7 / 19 | 0.0 % → 0.5 % |
 | 1, ravdm5 | 40 → 68 | 41 % → 64 % | 0 / 7 → 5 / 20 | 13.1 % → 1.5 % |
-| 2, ravdm1 | 31 → 86 | 67 % → 59 % | 14 / 61 → 6 / 20 | 1.4 % → 0.3 % |
+| 2, ravdm1 | 31 → 84 | 67 % → 58 % | 14 / 61 → 6 / 21 | 1.4 % → 0.3 % |
 | 2, ravdm2 | 38 → 77 | 37 % → 67 % | 11 / 90 → 7 / 16 | 0.1 % → 0.4 % |
 | 2, ravdm3 | 90 → 94 | 46 % → 52 % | 3 / 9 → 3 / 14 | 0.5 % → 0.7 % |
 | 2, ravdm4 | 102 → 111 | 52 % → 54 % | 5 / 17 → 5 / 14 | 0.2 % → 0.5 % |
@@ -1499,9 +1499,10 @@ lives that got one; "to and fro" the share of time a bot stays within 200 x 200
 units for 8 s.
 
 Pickups counted in the same matches at skill 1: of the items the bots know,
-all but two (NAVIGATION.md "Not covered") are taken. Those that hang in the air
+all but one (NAVIGATION.md "Not covered") are taken. Those that hang in the air
 or lie under `ravdm1`'s sheet of lava took a jump or a fall: `ravdm1`'s
-`wp_weapon3` about 12 times a match (never before), its Tome of Power 4 times,
+`wp_weapon3` about 12 times a match (never before), its Tome of Power and its Icon of the
+Defender (two buttons, a trapdoor and a teleporter) 4 times each,
 `ravdm2`'s two halves of weapon 4 in the gaps 13 times (before: 1 to 3, by
 accident).
 

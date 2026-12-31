@@ -54,6 +54,7 @@
 #define MAX_ENTS	2048
 #define MAX_MOVERS	256
 #define MAX_ACTS	64
+#define MAX_PAIRS	8
 #define HASH_SIZE	4096
 #define MAX_KEY		64
 #define MAX_BLOCKS	512
@@ -144,6 +145,10 @@ typedef struct
 
 typedef struct { int act, next; } actuse_t;
 
+/* a door that is only held open for a while, and a trapdoor behind it: two
+ * buttons, one after the other */
+typedef struct { int first, then; } actpair_t;
+
 #define ALL_OPEN	-2
 
 /* the lift that isn't at its rest for a trace: -1 = all at rest */
@@ -173,6 +178,8 @@ static struct
 	int		num_movers;
 	act_t		acts[MAX_ACTS];
 	int		num_acts;
+	actpair_t	pairs[MAX_PAIRS];
+	int		num_pairs;
 	unsigned char	opens[MAX_ACTS][MAX_MOVERS];
 	float		delay[MAX_ACTS][MAX_MOVERS];	/* from the button to the mover starting */
 	node_t		*nodes;
@@ -1083,13 +1090,33 @@ static int NodeAt (const config_t *cfg, const move_t *m)
 	return AddNode (m->pos, mover);
 }
 
+static int IsItem (const ent_t *e);
+
+/* does a player's box at p take a hanging item? */
+static int HangingAt (const float *p)
+{
+	int	i;
+
+	for (i = 0; i < nav.num_ents; i++)
+	{
+		float	at[3];
+
+		if (!(nav.ents[i].flags & 1) || !IsItem (&nav.ents[i]))
+			continue;
+		Set (at, nav.ents[i].origin[0], nav.ents[i].origin[1], nav.ents[i].origin[2] + 6);
+		if (Passes (p, at))
+			return 1;
+	}
+	return 0;
+}
+
 /* where a teleporter puts the player, as a point; -1 = nowhere to stand */
 static int TeleportNode (int tele)
 {
 	config_t	rest;
 	move_t		m;
 	float		p[3];
-	int		dest = FindTarget (nav.ents[tele].target, NULL), floor;
+	int		dest = FindTarget (nav.ents[tele].target, NULL), floor, n, to;
 
 	if (dest < 0)
 		return -1;
@@ -1097,6 +1124,27 @@ static int TeleportNode (int tele)
 	Set (p, nav.ents[dest].origin[0], nav.ents[dest].origin[1], nav.ents[dest].origin[2]);
 	if (Is (&nav.ents[dest], "info_teleport_destination"))
 		p[2] += 27;		/* triggers.hc */
+	if ((nav.ents[dest].flags & 1) && !Wet (p) && HangingAt (p))
+	{	/* past an item in the air: a point of its own there, and down from it */
+		n = FindNode (p, -1, 0, 1, 1);
+		if (n >= 0)
+			return n;
+		if (DropToFloor (&rest, p, 4096, m.pos, &floor) && !Deadly (m.pos))
+		{
+			StartMove (&m, p);
+			DropToFloor (&rest, p, 4096, m.pos, &floor);
+			m.kind = END_REACHED;
+			to = NodeAt (&rest, &m);
+			n = (to >= 0) ? AddNode (p, -1) : -1;
+			if (n >= 0)
+			{
+				nav.nodes[n].ground = 0;
+				nav.nodes[n].expanded = 1;
+				AddLink (n, to, NAV_FALL, 0, 1, -1);
+				return n;
+			}
+		}
+	}
 	StartMove (&m, p);
 	if (Wet (p))
 		m.wet = 1;
@@ -1766,6 +1814,55 @@ static void FindActs (void)
 	}
 }
 
+static int Thin (int mover)
+{
+	const ent_t	*e = &nav.ents[nav.movers[mover].ent];
+
+	return e->maxs[2] - e->mins[2] <= 32;
+}
+
+/* a button for a trapdoor whose way in is a door that another one opens */
+static void FindPairs (void)
+{
+	int	a, b, i, j, k, near_by;
+
+	for (a = 0; a < nav.num_acts; a++)
+	{
+		for (b = 0; b < nav.num_acts; b++)
+		{
+			near_by = 0;
+			for (i = 0; i < nav.num_movers && !near_by; i++)
+			{
+				const mover_t	*trap = &nav.movers[i];
+				const ent_t	*e = &nav.ents[trap->ent];
+
+				if (a == b || !nav.opens[b][i] || nav.opens[a][i] || trap->kind != MOVER_DOOR || trap->gives_way ||
+					trap->wait == FOREVER || !Thin (i))
+					continue;
+				for (j = 0; j < nav.num_movers && !near_by; j++)
+				{
+					const ent_t	*f = &nav.ents[nav.movers[j].ent];
+
+					if (!nav.opens[a][j] || nav.opens[b][j] || nav.movers[j].kind != MOVER_DOOR || nav.movers[j].wait == FOREVER)
+						continue;
+					for (k = 0; k < 3 && e->mins[k] - 64 < f->maxs[k] && e->maxs[k] + 64 > f->mins[k]; k++)
+						;
+					near_by = (k == 3);
+				}
+			}
+			if (!near_by)
+				continue;
+			if (nav.num_pairs == MAX_PAIRS)
+			{
+				Print ("nav: more than %d pairs of buttons, the rest left out\n", MAX_PAIRS);
+				return;
+			}
+			nav.pairs[nav.num_pairs].first = a;
+			nav.pairs[nav.num_pairs++].then = b;
+		}
+	}
+}
+
 /* which points a button can be used from */
 static void LinkActs (void)
 {
@@ -2070,7 +2167,7 @@ static int ItemNode (const ent_t *e)
 	{
 		if (nav.nodes[i].mover >= 0 || !Overlaps (nav.nodes[i].pos, mins, maxs, 0))
 			continue;
-		d = Dist2D (nav.nodes[i].pos, e->origin);
+		d = Dist2D (nav.nodes[i].pos, e->origin) + (nav.nodes[i].ground || nav.nodes[i].wet ? 0 : 1000);	/* in the air only if it has to be */
 		if (d < best_dist)
 		{
 			best_dist = d;
@@ -2124,6 +2221,11 @@ static int NodeNear (const float *pos, int leaving)
 	float		best_dist = 1e9f;
 	move_t		m;
 
+	for (i = 0; !leaving && i < nav.num_nodes; i++)
+	{	/* one in the air, at a teleporter's exit */
+		if (nav.nodes[i].mover < 0 && !nav.nodes[i].ground && !nav.nodes[i].wet && Dist (nav.nodes[i].pos, pos) < 1)
+			return i;
+	}
 	cfg.mover = -1;
 	Copy (pos, p);
 	if (!Wet (p))
@@ -2193,6 +2295,7 @@ typedef struct
 {
 	float	seconds;
 	float	pressed;	/* when the button of this state was used */
+	float	before;		/* and the one before it, for a pair */
 	int	from;		/* state before, -1 = start */
 	int	link;		/* -1: used the button */
 	int	heap;		/* its place in the heap, -1 = not in it */
@@ -2246,7 +2349,7 @@ static int HeapPop (void)
 	return top;
 }
 
-static void Reach (int s, float seconds, float pressed, int from, int link)
+static void Reach (int s, float seconds, float pressed, float before, int from, int link)
 {
 	state_t	*st = &search.st[s];
 
@@ -2254,6 +2357,7 @@ static void Reach (int s, float seconds, float pressed, int from, int link)
 		return;
 	st->seconds = seconds;
 	st->pressed = pressed;
+	st->before = before;
 	st->from = from;
 	st->link = link;
 	if (st->heap < 0)
@@ -2264,9 +2368,23 @@ static void Reach (int s, float seconds, float pressed, int from, int link)
 	HeapUp (st->heap);
 }
 
-/* the button of a layer of the search, -1 = none */
+/* no button; each, twice (see Search); the pairs */
+static int NumLayers (void)
+{
+	return nav.num_acts * 2 + 1 + nav.num_pairs;
+}
+
+/* the pair of a layer, NULL = none */
+static const actpair_t *LayerPair (int layer)
+{
+	return layer > nav.num_acts * 2 ? &nav.pairs[layer - nav.num_acts * 2 - 1] : NULL;
+}
+
+/* the button of a layer of the search, the last one used, -1 = none */
 static int LayerAct (int layer)
 {
+	if (LayerPair (layer))
+		return LayerPair (layer)->then;
 	return layer ? (layer - 1) % nav.num_acts : -1;
 }
 
@@ -2275,7 +2393,7 @@ static int LayerAct (int layer)
 static float Arrive (const link_t_ *l, int from, float now, int act, float pressed)
 {
 	const mover_t	*m;
-	float		since = now - pressed, open, window;
+	float		since = now - pressed, open, window, through;
 	int		on, top = nav.nodes[l->to].rest_on;
 
 	/* a lift resting up, or a trapdoor: gone once it was called, and a lift
@@ -2292,7 +2410,8 @@ static float Arrive (const link_t_ *l, int from, float now, int act, float press
 	if (top >= 0 && l->type != NAV_RIDE && act >= 0 && nav.opens[act][top])
 	{
 		m = &nav.movers[top];
-		if (m->wait == FOREVER || since < nav.delay[act][top] + m->travel + m->wait + m->back)
+		if (since + l->seconds > nav.delay[act][top] &&		/* else it is there before it opens */
+			(m->wait == FOREVER || since < nav.delay[act][top] + m->travel + m->wait + m->back))
 			return FOREVER;
 	}
 	if (l->mover < 0)
@@ -2318,7 +2437,11 @@ static float Arrive (const link_t_ *l, int from, float now, int act, float press
 		window = m->wait == FOREVER ? FOREVER : open + m->wait;
 		if (since < open)
 			since = open;
-		return since + l->seconds <= window ? pressed + since + l->seconds : FOREVER;
+		/* a trapdoor has to be open only until it is through, not until it lands */
+		through = l->seconds;
+		if ((l->type == NAV_FALL || (l->type == NAV_TELEPORT && l->enter == NAV_FALL)) && through > 0.6f && Thin (l->mover))
+			through = 0.6f;
+		return since + through <= window ? pressed + since + l->seconds : FOREVER;
 	}
 	return now + l->seconds + (m->kind == MOVER_BREAK ? 1.0f : m->travel);
 }
@@ -2337,7 +2460,7 @@ static void SearchFree (void)
  * would have shut the door again by the time the first way gets there */
 static int Search (int from, int to)
 {
-	int	states = nav.num_nodes * (nav.num_acts * 2 + 1), i;
+	int	states = nav.num_nodes * NumLayers (), i;
 
 	if (search.size < states)
 	{
@@ -2358,11 +2481,12 @@ static int Search (int from, int to)
 		search.st[i].heap = -1;
 	}
 	search.num = 0;
-	Reach (from, 0, 0, -1, -1);
+	Reach (from, 0, 0, 0, -1, -1);
 	while (search.num)
 	{
-		int	s = HeapPop (), n = s % nav.num_nodes, layer = s / nav.num_nodes, act = LayerAct (layer), l;
-		float	now = search.st[s].seconds, pressed = search.st[s].pressed;
+		int	s = HeapPop (), n = s % nav.num_nodes, layer = s / nav.num_nodes, act = LayerAct (layer), l, i;
+		float	now = search.st[s].seconds, pressed = search.st[s].pressed, before = search.st[s].before;
+		const actpair_t	*pair = LayerPair (layer);
 
 		if (n == to)
 			return s;
@@ -2371,16 +2495,28 @@ static int Search (int from, int to)
 			int	a = nav.uses[l].act;
 
 			if (a != act)
-				Reach (n + (a + 1) * nav.num_nodes, now + 0.3f, now + 0.3f, s, -1);
+				Reach (n + (a + 1) * nav.num_nodes, now + 0.3f, now + 0.3f, 0, s, -1);
+			/* not both from one point: a leg has one button */
+			for (i = 0; !pair && search.st[s].link >= 0 && i < nav.num_pairs; i++)
+			{
+				if (nav.pairs[i].first == act && nav.pairs[i].then == a)
+					Reach (n + (nav.num_acts * 2 + 1 + i) * nav.num_nodes, now + 0.3f, now + 0.3f, pressed, s, -1);
+			}
 			if (nav.acts[a].last == n && layer != nav.num_acts + a + 1)
-				Reach (n + (nav.num_acts + a + 1) * nav.num_nodes, now + 0.3f, now + 0.3f, s, -1);
+				Reach (n + (nav.num_acts + a + 1) * nav.num_nodes, now + 0.3f, now + 0.3f, 0, s, -1);
 		}
 		for (l = nav.nodes[n].links; l >= 0; l = nav.links[l].next)
 		{
-			float	t = Arrive (&nav.links[l], n, now, act, pressed);
+			const link_t_	*k = &nav.links[l];
+			float		t;
 
+			/* a pair: the door the first one opened, if the second doesn't */
+			if (pair && k->mover >= 0 && !nav.opens[act][k->mover] && nav.opens[pair->first][k->mover])
+				t = Arrive (k, n, now, pair->first, before);
+			else
+				t = Arrive (k, n, now, act, pressed);
 			if (t < FOREVER)
-				Reach (nav.links[l].to + layer * nav.num_nodes, t, pressed, s, l);
+				Reach (k->to + layer * nav.num_nodes, t, pressed, before, s, l);
 		}
 	}
 	return -1;
@@ -2390,7 +2526,7 @@ static int Reached (int node)
 {
 	int	a;
 
-	for (a = 0; node >= 0 && a <= nav.num_acts * 2; a++)
+	for (a = 0; node >= 0 && a < NumLayers (); a++)
 	{
 		if (search.st[node + a * nav.num_nodes].seconds < FOREVER)
 			return 1;
@@ -2449,7 +2585,7 @@ int Nav_PointIn (const float *mins, const float *maxs)
 	{
 		if (nav.nodes[i].mover >= 0 || !Overlaps (nav.nodes[i].pos, mins, maxs, 0))
 			continue;
-		d = Dist2D (nav.nodes[i].pos, mid);
+		d = Dist2D (nav.nodes[i].pos, mid) + (nav.nodes[i].ground || nav.nodes[i].wet ? 0 : 1000);
 		if (d < best_dist)
 		{
 			best_dist = d;
@@ -2472,7 +2608,7 @@ void Nav_Times (int from, const int *to, int num, float *seconds)
 	{
 		if (to[i] < 0 || to[i] >= nav.num_nodes)
 			continue;
-		for (a = 0; a <= nav.num_acts * 2; a++)
+		for (a = 0; a < NumLayers (); a++)
 		{
 			float	t = search.st[to[i] + a * nav.num_nodes].seconds;
 
@@ -2659,6 +2795,7 @@ int Nav_Build (const nav_host_t *host)
 	ItemNodes ();
 	ExpandAll ();
 	BoardLifts ();
+	FindPairs ();
 	LinkActs ();
 	nav.ready = 1;
 	return 1;
