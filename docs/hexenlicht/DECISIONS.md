@@ -26,6 +26,7 @@ story settles something a later session must not undo; mark a line
 | B1 | CMake + MSVC + Ninja presets; the upstream Makefiles stay untouched; `glh2.exe` (unmodified GL client) is built alongside as the look reference | 0.3 |
 | B2 | `hexenlicht` reuses the GL renderer files without GL calls (`gl_model.c`, `gl_mesh.c`, `r_part.c`, `gl_refrag.c`, `gl_screen.c`) and is compiled with `GLQUAKE` + `HEXENLICHT`; edits to upstream files are minimal, `#if defined(HEXENLICHT)`, and listed in UPSTREAM.md | 1.1, 1.6 |
 | B3 | Shaders are loose SPIR-V next to the exe (`shaders/*.spv`), compiled at build time with `-DVKPT_SHADER`; no relink for shader changes; `vk_reload_shaders` reloads them in the running game | 1.4, 3.1 |
+| B4 | A route is followed by position, not by time (`sv_botroute.c`): walks cut corners where the generator's own walk test allows, jumps and falls run at the exact speed they were tried with, a leg that takes too long fails and its goal is left alone for 30 s, after three failures in a row the bot wanders for 10 s. The graph is made when a level's first bot starts, a pause of 0.4 to 1.7 s on the deathmatch maps, up to 19 s on the largest campaign map (`demo2`); not made in another thread, as it reads the server's collision data | 11.6 |
 | B4 | `hexenlicht.exe` keeps its settings in `hexenlicht.cfg` and reads `config.cfg` until that exists | 1.8 |
 
 ## Window and 2D
@@ -354,6 +355,8 @@ story settles something a later session must not undo; mark a line
 | N8 | In co-op a bot stands still until its own story: the mind (`sv_botmind.c`) runs only with `deathmatch` | 11.5 |
 | N9 | A bot notices sooner by looking, never by hearing (owner's match, 2026-12-29): with no enemy it looks over one shoulder and the other in turn, turns to whoever comes into view while the reaction delay runs, and needs only 30 % of the delay for an enemy it expects (just hurt, or seen moments ago) | 11.5 |
 | N10 | Deep water, lava and slime are edges a bot keeps away from, also in the middle of a fall (ravdm1's pit lies under a sheet of lava). Shut in for 5 s, it hits a door or wall in sight that takes damage and goes through; after 10 s it runs through slime | 11.5 |
+| N11 | A bot knows where the map's items belong, as a regular player does, not whether they are there (owner, 2026-12-31): one is gone once the bot has taken it or seen the empty spot within 1000 units, and is expected back after the scripts' own delay. Skill 0 guesses when (15 to 60 s), 1 remembers weapons, 2 and 3 all. An item is worth value ÷ (travel seconds + 2), another goal has to be 30 % better, artifacts count a quarter until bots use them | 11.6 |
+| N12 | Sight still decides about fights: a route leads to an enemy only while it is seen or for the 3 s its last place is remembered (N5), when there is no straight way, or no shot for 2 s. Without a better weapon a bot runs for one at most 5 s away instead, if the enemy is over 300 units off or out of reach | 11.6 |
 
 ## Bot routes
 

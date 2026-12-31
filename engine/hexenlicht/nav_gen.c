@@ -2297,15 +2297,125 @@ static int ReachedSpawn (int node)
 	return 0;
 }
 
-int Nav_Route (const float *from, const float *to, nav_leg_t *legs, int max, float *seconds)
+int Nav_Point (const float *pos, int leaving)
 {
-	int	a, b, s, t, num = 0, total = 0, press = -1;
+	config_t	cfg;
+	float		floor[3], best_dist = 40, d;
+	int		i, best = -1;
+
+	if (!nav.ready)
+		return -1;
+	cfg.mover = -1;
+	if (!leaving || Wet (pos) || (FloorUnder (&cfg, pos, floor) && pos[2] - floor[2] <= STEP))
+		return NodeNear (pos, leaving);
+	/* it stands on a lift that isn't at its rest */
+	for (i = 0; i < nav.num_nodes; i++)
+	{
+		if (nav.nodes[i].mover < 0 || (d = Dist (nav.nodes[i].pos, pos)) >= best_dist)
+			continue;
+		best_dist = d;
+		best = i;
+	}
+	return best;
+}
+
+int Nav_PointIn (const float *mins, const float *maxs)
+{
+	float	mid[3], best_dist = 1e9f, d;
+	int	i, best = -1;
+
+	if (!nav.ready)
+		return -1;
+	Set (mid, (mins[0] + maxs[0]) / 2, (mins[1] + maxs[1]) / 2, mins[2]);
+	for (i = 0; i < nav.num_nodes; i++)
+	{
+		if (nav.nodes[i].mover >= 0 || !Overlaps (nav.nodes[i].pos, mins, maxs, 0))
+			continue;
+		d = Dist2D (nav.nodes[i].pos, mid);
+		if (d < best_dist)
+		{
+			best_dist = d;
+			best = i;
+		}
+	}
+	return best;
+}
+
+void Nav_Times (int from, const int *to, int num, float *seconds)
+{
+	int	i, a;
+
+	for (i = 0; i < num; i++)
+		seconds[i] = -1;
+	if (!nav.ready || from < 0 || from >= nav.num_nodes)
+		return;
+	Search (from, -1);
+	for (i = 0; search.st && i < num; i++)
+	{
+		if (to[i] < 0 || to[i] >= nav.num_nodes)
+			continue;
+		for (a = 0; a <= nav.num_acts * 2; a++)
+		{
+			float	t = search.st[to[i] + a * nav.num_nodes].seconds;
+
+			if (t < FOREVER && (seconds[i] < 0 || t < seconds[i]))
+				seconds[i] = t;
+		}
+	}
+	SearchFree ();
+}
+
+int Nav_Straight (const float *from, const float *to)
+{
+	config_t	rest;
+	move_t		m;
+	float		end[3];
 
 	if (!nav.ready)
 		return 0;
-	a = NodeNear (from, 1);
-	b = NodeNear (to, 0);
-	if (a < 0 || b < 0)
+	rest.mover = -1;
+	Walk (&rest, from, to, &m);
+	if (m.kind != END_REACHED || m.door >= 0 || m.floor >= 0 || fabsf (m.pos[2] - to[2]) > STEP)
+		return 0;
+	Copy (to, end);
+	return !Narrow (&rest, from, end);
+}
+
+void Nav_Entity (int ent, nav_entity_t *out)
+{
+	const ent_t	*e;
+	int		i;
+
+	memset (out, 0, sizeof(*out));
+	if (!nav.ready || ent < 0 || ent >= nav.num_ents)
+		return;
+	e = &nav.ents[ent];
+	out->model = e->model;
+	out->button = Is (e, "func_button");
+	Copy (e->mins, out->mins);
+	Copy (e->maxs, out->maxs);
+	for (i = 0; i < nav.num_acts; i++)
+	{
+		if (nav.acts[i].ent == ent)
+			out->shoot = nav.acts[i].shoot;
+	}
+	for (i = 0; i < nav.num_movers; i++)
+	{
+		if (nav.movers[i].ent == ent)
+			out->travel = nav.movers[i].travel;
+	}
+}
+
+int Nav_Route (const float *from, const float *to, nav_leg_t *legs, int max, float *seconds)
+{
+	return nav.ready ? Nav_RoutePoints (NodeNear (from, 1), NodeNear (to, 0), legs, max, seconds) : 0;
+}
+
+int Nav_RoutePoints (int a, int b, nav_leg_t *legs, int max, float *seconds)
+{
+	int	s, t, num = 0, total = 0, press = -1;
+
+	if (!nav.ready || a < 0 || b < 0 || a >= nav.num_nodes || b >= nav.num_nodes)
 		return 0;
 	s = Search (a, b);
 	if (s < 0)

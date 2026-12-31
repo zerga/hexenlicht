@@ -1,9 +1,9 @@
 # Hexenlicht — bot routes
 
 How a bot finds its way through a map (story 11.3, a prototype; decisions
-B1–B3 in [DECISIONS.md](DECISIONS.md#bot-routes)). Nothing follows the
-routes yet: they can be listed, drawn and checked
-([TESTING.md](TESTING.md#bot-routes-113)).
+B1–B3 in [DECISIONS.md](DECISIONS.md#bot-routes)). Bots follow the
+routes since 11.6 ([below](#following-a-route)); they can also be listed, drawn
+and checked ([TESTING.md](TESTING.md#bot-routes-113)).
 
 ## Files
 
@@ -50,13 +50,33 @@ Entities the game leaves out (deathmatch, co-op, skill) are left out here too.
 The route is a Dijkstra search by time over (point, last button used), with
 each button used where that is soonest or at the point nearest to its door.
 
+## Following a route
+
+`sv_botroute.c` (11.6). `sv_botmind.c` asks for a route to a point of the graph
+(`BotRoute_To`) and gets each frame's direction, speed and buttons from
+`BotRoute_Follow`.
+
+| Leg | How |
+|---|---|
+| Walk | to the farthest point up to 10 legs ahead that `Nav_Straight` reaches without a door, a drop or a teleporter; steers against sliding in turns, brakes when it would slide over an edge |
+| Fall, jump | to the start (a jump: behind it, `NAV_RUNUP`), then at the leg's exact speed; the button at the start point |
+| Water | straight to the point, up and down too; climbs out facing the rim |
+| Teleporter | into it as the leg says; the route is made anew where it comes out |
+| Button, trigger | walks into it or hits it until it moves |
+| Door, crate, trapdoor that takes a hit | hits it when it is in the way |
+| Lift | waits beside its way up to 6 s more, rides standing |
+
+A blow that throws the bot off the way makes a new route, at most 5 times
+without a finished leg; a leg that takes too long fails the route.
+
 ## Not covered
 
 - Crouching, trains, crushers, `trigger_push`; two buttons that have to hold
   at once, or the same one a second time later on.
 - `trigger_counter`, and triggers that want the player to face a way.
 - What single player leaves out by class.
-- Monsters, other players, and which places are dangerous.
+- Monsters, other players, and which places are dangerous. A lift whose place
+  is taken, a jump another player stands in the way of: the leg fails.
 - A class's differences (speed, the Paladin's swimming) and power-ups.
 - Things that change during the game: a breakable already broken, a lift
   left at its other end. The search remembers only the last button, so a

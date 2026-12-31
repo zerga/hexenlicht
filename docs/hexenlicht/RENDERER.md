@@ -4122,12 +4122,18 @@ overlay, and a measuring mode.
   direction is tested with the player's box (`Bot_WalkDist`: steps, ledges,
   deep water, lava also in the middle of a fall); `Bot_Brake` acts against
   sliding into them. `Bot_Leave` gets it out of water and lava, `Bot_BreakOut`
-  and `Bot_Cross` out of a place it is shut in. It doesn't follow 11.3's
-  routes yet. Line traces go through `Bot_TraceLine`:
+  and `Bot_Cross` out of a place it is shut in. Line traces go through `Bot_TraceLine`:
   `SV_Move` with a player's `hull` set would use the player's box for the
   walls. The client applies `hasted` to its movement, so the bot does too;
   `W_ChangeWeapon` ignores the impulse while an attack is going on, so it is
   repeated until `weapon` changes.
+- **Where bots go** (`sv_botmind.c`, `sv_botroute.c`, 11.6, DECISIONS N11,
+  N12, B4): `Bot_FindPlaces` lists the level's items once, `Bot_Observe` keeps
+  what each bot believes about them (`place_gone`), `Bot_ChooseGoal` takes the
+  best one by `Nav_Times` every 2 s (one bot a frame), `Bot_Chase` goes for
+  the enemy. While `routed` is set `Bot_FollowRoute` overrides the movement
+  frame by frame with exact speeds; the view stays free for looking and
+  aiming, except to climb out of water.
 - **Bot routes** (`nav_gen.c`, `nav_cmds.c`, 11.3; not the renderer): the
   graph of ways through a map and the `nav_*` commands, see
   [NAVIGATION.md](NAVIGATION.md).
@@ -4201,5 +4207,5 @@ overlay, and a measuring mode.
 | `r_darklights 0/1`, `vk_darkplaces [n] [threshold]` | GL's dark lights (the invincible Necromancer) darken the world (1; 4.10, see [Darkness](#darkness-shadersdarknessglsl)); the map's dark places where an item or monster stands, with a point to go to (a local game; see [Calibration](#calibration-vk_calibc)) |
 | `bot_add [class] [name] [skill]`, `bot_remove [name\|all]` | 11.1: adds a bot to a multiplayer game on this computer (the class by name or number or `random`, the default; the skill 0–3, else `bot_skill`'s); removes it, without a name the one that joined last (see [Other](#other)) |
 | `bot_seed [n]` | 11.5: before the first `bot_add` of a start, a number other than 0 gives the bots added on the command line the same classes and names each time, for tests (their fights still differ, with the frame times); 0 (default): others at every start |
-| `bot_skill 0..3`, `bot_info` | 11.5: how well bots play, 0 easy, 1 normal (default), 2 hard, 3 expert, at once for all added without a skill of their own; what each bot is doing, its weapon, health and mana |
+| `bot_skill 0..3`, `bot_info` | 11.5: how well bots play, 0 easy, 1 normal (default), 2 hard, 3 expert, at once for all added without a skill of their own; what each bot is doing (11.6: and the item it goes for), its weapon, health and mana |
 | `vk_reload_shaders` | rebuild pipelines from the SPIR-V on disk |

@@ -87,11 +87,38 @@ int	Nav_FindPlace (const char *text, float *pos);
  * found. *seconds: the time it should take */
 int	Nav_Route (const float *from, const float *to, nav_leg_t *legs, int max, float *seconds);
 
+/* The same in steps, for who has many places to choose from. A point is a
+ * number of the graph, good until the next Nav_Build. */
+/* the nearest one that a walk joins to a position; leaving: from where a player
+ * stands or swims, maybe on a lift. -1 = none */
+int	Nav_Point (const float *pos, int leaving);
+int	Nav_PointIn (const float *mins, const float *maxs);	/* one where a player touches that box; -1 = none */
+/* the seconds from one point to each of the others, < 0 = not reached */
+void	Nav_Times (int from, const int *to, int num, float *seconds);
+int	Nav_RoutePoints (int from, int to, nav_leg_t *legs, int max, float *seconds);
+int	Nav_Straight (const float *from, const float *to);	/* can that be walked, at a run, without a door or anything to be careful of? */
+
+typedef struct
+{
+	int	model;		/* *model of the map */
+	int	shoot;		/* a button or trigger that wants a hit, not a touch */
+	int	button;		/* else a trigger: standing in it is enough */
+	float	mins[3], maxs[3];	/* where it is on the map */
+	float	travel;		/* a door or lift: seconds to its other end */
+} nav_entity_t;
+
+/* what a leg's press or mover is */
+void	Nav_Entity (int ent, nav_entity_t *out);
+
 void	Nav_PrintSummary (void);
 /* a route's legs, those of one kind in a row as one line */
 void	Nav_PrintRoute (const nav_leg_t *legs, int num, float seconds);
 /* every spawn to every spawn and item, and back; the number of problems */
 int	Nav_Check (void);
+
+/* nav_cmds.c: makes the running map's graph if there is none yet (up to 2 s).
+ * A number that changes with every graph, 0 = this map has none */
+int	HL_NavGraph (void);
 
 const char *Nav_LinkName (nav_linktype_t type);
 
