@@ -1558,9 +1558,10 @@ Uses per match, four bots of skill 1, six matches a map:
 | Chaos Device | 1.5 | 1.5 | 2.7 | 4 | 0 |
 | Force Cube | 0 | 0 | 8.2 | 0 | 0 |
 
-`ravdm3`'s Tome of Power at 0 576 316 was taken 4 times a match. Sheep and
-chained bots with the right artifact mostly free themselves at once at skill 2
-and 3, later or not at all below. The share of its life a bot has a better weapon
+`ravdm3`'s Tome of Power at 0 576 316 was taken 4 times a match. Of 37
+bots turned into sheep while they carried a Tome 14 were free within 1.5 s, of 31
+chained with a disc or Chaos Device 18 (all skills together; the rest were later
+or missed it); without one next to none were. The share of its life a bot has a better weapon
 is as before within 5 points (ravdm1 to 5: 64, 74, 50, 48, 58 %).
 
 ## Bot routes (11.3)
