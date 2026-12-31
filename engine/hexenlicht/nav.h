@@ -116,7 +116,8 @@ void	Nav_PrintRoute (const nav_leg_t *legs, int num, float seconds);
 /* every spawn to every spawn and item, and back; the number of problems */
 int	Nav_Check (void);
 
-/* nav_cmds.c: makes the running map's graph if there is none yet (up to 2 s).
+/* nav_cmds.c: makes the running map's graph if there is none yet (0.4 to 2 s
+ * on the deathmatch maps, up to 19 s on the largest others).
  * A number that changes with every graph, 0 = this map has none */
 int	HL_NavGraph (void);
 

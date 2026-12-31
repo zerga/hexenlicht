@@ -72,7 +72,8 @@
 #define	UNUSED_SHARE	0.25f	/* of the value of an artifact: bots don't use them yet */
 #define	ARM_SECONDS	5	/* unarmed, it runs past an enemy for a weapon this near */
 #define	CHASE_SECONDS	10	/* the longest way to an enemy */
-#define	MAX_FAILS	3	/* routes in a row, then it does without for a while */
+#define	MAX_FAILS	3	/* routes, each within ... */
+#define	FAIL_TIME	10	/* ... of the last: does without for as long */
 
 /* cl_forwardspeed, cl_sidespeed and cl_movespeedkey of a running client */
 #define	RUN_FORWARD	400
@@ -340,10 +341,13 @@ typedef struct
 	int		goal;		/* place, -1 = none */
 	float		goal_score;	/* 0 = only to be somewhere */
 	double		goal_time;	/* chosen again then */
+	double		no_goal_time;	/* nothing was found: not looked for before */
+	double		no_arms_time;	/* the same for a weapon near enough */
 	qboolean	routed;		/* the route is followed now */
 	qboolean	chases;		/* it leads to the enemy, not to the goal */
 	double		chase_time;	/* looked for anew then */
-	int		fails;		/* routes that came to nothing, in a row */
+	int		fails;		/* routes that came to nothing, shortly after each other */
+	double		fail_time;	/* the last one */
 	double		no_route_time;	/* does without until */
 	botsteer_t	steer;		/* of this frame */
 } botmind_t;
@@ -363,6 +367,7 @@ typedef struct
 static place_t		places[MAX_PLACES];
 static int		num_places;
 static int		places_graph;	/* HL_NavGraph's number they were made with */
+static int		places_clients;	/* svs.maxclients then: the edicts' numbers depend on it */
 static double		places_time;
 static double		place_gone[MAX_CLIENTS][MAX_PLACES];	/* not there until, 0 = there */
 static double		place_avoid[MAX_CLIENTS][MAX_PLACES];
@@ -1035,7 +1040,7 @@ static qboolean Bot_CanStep (const botmind_t *mind, float yaw)
 }
 
 /* Without a goal: ahead until something is in the way, then where there is most
- * room. A later story gives it routes. */
+ * room. Only where the routes don't lead anywhere (sv_botroute.c) */
 static void Bot_Roam (botmind_t *mind)
 {
 	int	i, pass;
@@ -1217,7 +1222,7 @@ static float Bot_KindValue (int i)
 	case need_helmet:
 		return items[i].value * armor_share[playerclass][3] * (1 - v->armor_helmet / 20);
 	default:
-		return items[i].value;
+		return items[i].value * UNUSED_SHARE;
 	}
 }
 
@@ -1319,8 +1324,9 @@ static void Bot_FindPlaces (void)
 {
 	int	i, graph;
 
-	if (sv.time < places_time)
+	if (sv.time < places_time || places_clients != svs.maxclients)
 	{	/* another level */
+		places_clients = svs.maxclients;
 		num_places = 0;
 		places_graph = 0;
 	}
@@ -1379,6 +1385,20 @@ static qboolean Bot_SeesSpot (const botskill_t *skill, vec3_t spot)
 	return Bot_TraceLine (eye, spot, MOVE_NOMONSTERS, sv_player).fraction == 1;
 }
 
+/* It finds nothing there */
+static void Bot_NoteEmpty (int slot, int i, const botskill_t *skill)
+{
+	double	*gone = &place_gone[slot][i];
+	int	kind = places[i].item;
+
+	if (deathmatch.integer != 1 && strncmp (items[kind].classname, "art_", 4))
+		*gone = sv.time + 3600;		/* only artifacts come back then */
+	else if (skill->remembers == 2 || (skill->remembers && items[kind].need <= need_weapon4_staff))
+		*gone = sv.time + items[kind].back;
+	else
+		*gone = sv.time + 15 + 45 * Bot_Random ();	/* it guesses */
+}
+
 /* What it sees against what it believes */
 static void Bot_Observe (int slot, const botskill_t *skill)
 {
@@ -1394,12 +1414,8 @@ static void Bot_Observe (int slot, const botskill_t *skill)
 			continue;
 		if (filled)
 			gone[i] = 0;
-		else if (deathmatch.integer != 1)
-			gone[i] = sv.time + 3600;	/* nothing comes back */
-		else if (skill->remembers == 2 || (skill->remembers && items[place->item].need <= need_weapon4_staff))
-			gone[i] = sv.time + items[place->item].back;
 		else
-			gone[i] = sv.time + 15 + 45 * Bot_Random ();	/* it guesses */
+			Bot_NoteEmpty (slot, i, skill);
 	}
 }
 
@@ -1424,7 +1440,7 @@ static qboolean Bot_ChooseGoal (botmind_t *mind, qboolean only_weapons)
 		from = Nav_Point (sv_player->v.origin, 1);
 	if (from < 0)
 	{	/* in the air, or on the edge of something: from the next step */
-		mind->goal_time = sv.time + 0.3;
+		mind->goal_time = mind->no_goal_time = mind->no_arms_time = sv.time + 0.3;
 		return mind->goal >= 0 && mind->routed && !mind->chases && !only_weapons;
 	}
 	for (i = 0; i < num_places; i++)
@@ -1438,8 +1454,6 @@ static qboolean Bot_ChooseGoal (botmind_t *mind, qboolean only_weapons)
 		if (only_weapons && (items[places[i].item].need > need_weapon4_staff || seconds[i] > ARM_SECONDS))
 			continue;
 		score = Bot_KindValue (places[i].item);
-		if (items[places[i].item].need == need_always)
-			score *= UNUSED_SHARE;
 		score /= seconds[i] + 2;
 		if (i == mind->goal)
 			score *= WORTH_IT;
@@ -1460,7 +1474,13 @@ static qboolean Bot_ChooseGoal (botmind_t *mind, qboolean only_weapons)
 		}
 	}
 	if (best < 0)
+	{
+		if (only_weapons)
+			mind->no_arms_time = sv.time + 1;
+		else
+			mind->no_goal_time = sv.time + 1;
 		return false;
+	}
 
 	kept = (best == mind->goal && mind->routed && !mind->chases);
 	mind->goal = best;
@@ -1480,7 +1500,6 @@ static qboolean Bot_ChooseGoal (botmind_t *mind, qboolean only_weapons)
 static void Bot_LeaveRoute (botmind_t *mind)
 {
 	mind->routed = mind->chases = false;
-	mind->goal_time = 0;
 }
 
 /* On the way to the best item. False = there is no way to anything */
@@ -1496,9 +1515,10 @@ static qboolean Bot_GoCollect (botmind_t *mind, qboolean only_weapons)
 		mind->goal = -1;	/* somebody was quicker */
 	if (mind->goal >= 0 && mind->goal_score && Bot_KindValue (places[mind->goal].item) <= 0)
 		mind->goal = -1;	/* it has that now */
-	if (mind->goal >= 0 && mind->routed && !mind->chases && sv.time < mind->goal_time)
+	if (mind->goal >= 0 && mind->routed && !mind->chases && sv.time < mind->goal_time &&
+			(!only_weapons || BotRoute_SecondsLeft (slot) <= ARM_SECONDS))
 		return true;
-	if (sv.time < mind->goal_time && !mind->routed)
+	if (sv.time < (only_weapons ? mind->no_arms_time : mind->no_goal_time))
 		return false;
 	return Bot_ChooseGoal (mind, only_weapons);
 }
@@ -1515,9 +1535,11 @@ static qboolean Bot_Chase (botmind_t *mind)
 	if (!((int)sv_player->v.flags & FL_ONGROUND) && sv_player->v.waterlevel < 2)
 		return mind->routed && mind->chases;
 	mind->chase_time = sv.time + 0.7;
+	if (mind->routed && mind->chases && BotRoute_Busy (slot))
+		return true;		/* that first */
 	point = Nav_Point (mind->enemy_spot, 0);
-	if (point < 0)
-		return mind->routed && mind->chases;	/* in the air */
+	if (point < 0 || (mind->routed && mind->chases && point == BotRoute_Goal (slot)))
+		return mind->routed && mind->chases;	/* it is in the air, or stands still */
 	if (!BotRoute_To (slot, point) || BotRoute_SecondsLeft (slot) > CHASE_SECONDS)
 	{
 		BotRoute_Clear (slot);
@@ -1529,7 +1551,7 @@ static qboolean Bot_Chase (botmind_t *mind)
 }
 
 /* The frame's step on the way */
-static void Bot_FollowRoute (botmind_t *mind)
+static void Bot_FollowRoute (botmind_t *mind, const botskill_t *skill)
 {
 	const entvars_t	*v = &sv_player->v;
 	int		slot = mind - minds, i;
@@ -1546,17 +1568,24 @@ static void Bot_FollowRoute (botmind_t *mind)
 			{	/* it stands in it and doesn't get it, or doesn't need it now */
 				place_avoid[slot][mind->goal] = sv.time + 10;
 			}
+			else if (place_gone[slot][mind->goal] <= sv.time)
+				Bot_NoteEmpty (slot, mind->goal, skill);
 			mind->goal = -1;
 		}
 		Bot_LeaveRoute (mind);
 		break;
 	case route_failed:
-		if (!mind->chases && mind->goal >= 0)
+		if (mind->chases)
+			mind->chase_time = sv.time + 3;
+		else if (mind->goal >= 0)
 			place_avoid[slot][mind->goal] = sv.time + 30;
 		mind->goal = -1;
+		if (sv.time - mind->fail_time > FAIL_TIME)
+			mind->fails = 0;
+		mind->fail_time = sv.time;
 		if (++mind->fails >= MAX_FAILS)
 		{
-			mind->no_route_time = sv.time + 10;
+			mind->no_route_time = sv.time + FAIL_TIME;
 			mind->fails = 0;
 		}
 		Bot_LeaveRoute (mind);
@@ -2184,7 +2213,7 @@ void BotMind_Think (int slot)
 		Bot_Decide (mind, skill);
 	}
 	if (mind->routed)
-		Bot_FollowRoute (mind);
+		Bot_FollowRoute (mind, skill);
 	Bot_DriftError (mind, skill);
 
 	/* a sheep keeps its weapon but can't use it */

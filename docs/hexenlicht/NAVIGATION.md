@@ -67,7 +67,7 @@ each button used where that is soonest or at the point nearest to its door.
 | Lift | waits beside its way up to 6 s more, rides standing |
 
 A blow that throws the bot off the way makes a new route, at most 5 times
-without a finished leg; a leg that takes too long fails the route.
+without getting nearer to the goal; a leg that takes too long fails the route.
 
 ## Not covered
 
