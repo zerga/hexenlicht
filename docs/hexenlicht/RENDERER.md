@@ -4134,6 +4134,12 @@ overlay, and a measuring mode.
   the enemy. While `routed` is set `Bot_FollowRoute` overrides the movement
   frame by frame with exact speeds; the view stays free for looking and
   aiming, except to climb out of water.
+- **Bots and artifacts** (`sv_botmind.c`, 11.7, DECISIONS N13–N15): ten times a
+  second `Bot_Artifacts` asks `Bot_WantsArtifact` about each one the bot
+  carries, the most urgent first; a moment has to last for the skill's
+  `art_delay`, and may be missed (`art_chance`). `Bot_KnowsArtifact` says what
+  a skill and class use, `Bot_ArtifactValue` what one is worth on the way.
+  `weapons` and `weapon_order` have a second half for the Tome of Power.
 - **Bot routes** (`nav_gen.c`, `nav_cmds.c`, 11.3; not the renderer): the
   graph of ways through a map and the `nav_*` commands, see
   [NAVIGATION.md](NAVIGATION.md).

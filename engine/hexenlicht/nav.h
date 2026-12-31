@@ -61,6 +61,7 @@ typedef enum
 /* a jump leg starts at the speed it names: units to run up behind it, in
  * line with the jump */
 #define NAV_RUNUP(speed)	((speed) * 0.1f)
+#define NAV_HASTE_SPEED		520.0f	/* what every class reaches with the boots of speed: 200 * 2.9 * 0.9 */
 
 typedef struct
 {
@@ -94,8 +95,9 @@ int	Nav_Route (const float *from, const float *to, nav_leg_t *legs, int max, flo
 int	Nav_Point (const float *pos, int leaving);
 int	Nav_PointIn (const float *mins, const float *maxs);	/* one where a player touches that box; -1 = none */
 /* the same for a box in the air: where to jump from, and the jump: a leg to
- * put behind a route to that point. Speed 0: straight up */
-int	Nav_LeapIn (const float *mins, const float *maxs, nav_leg_t *leap);
+ * put behind a route to that point. Speed 0: straight up. haste: 0, or
+ * NAV_HASTE_SPEED for a jump at that speed only */
+int	Nav_LeapIn (const float *mins, const float *maxs, float haste, nav_leg_t *leap);
 /* the seconds from one point to each of the others, < 0 = not reached */
 void	Nav_Times (int from, const int *to, int num, float *seconds);
 int	Nav_RoutePoints (int from, int to, nav_leg_t *legs, int max, float *seconds);

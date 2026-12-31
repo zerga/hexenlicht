@@ -34,6 +34,7 @@
 #define	LOOK_AHEAD	10	/* legs: at most this far a corner is cut */
 #define	LOOK_TIME	0.1
 #define	SLOW_SPEED	100	/* beside a drop, and onto a button */
+#define	RUN_SPEED	400
 #define	SWIM_SPEED	400	/* the server makes 0.7 of it */
 #define	SLIDE_TIME	0.2f	/* how far ahead it looks for an edge */
 #define	CARRIED		100	/* moved this far in a frame: a teleporter */
@@ -422,6 +423,11 @@ static qboolean Route_Air (botroute_t *r, const nav_leg_t *leg, nav_linktype_t t
 			Route_Head (steer, back, SLOW_SPEED * 2, true);
 			return false;
 		}
+		if (leg->speed >= NAV_HASTE_SPEED && (v->hasted <= 1 || v->haste_time < sv.time + 2))
+		{	/* not before: they last 30 s */
+			steer->haste = true;
+			return false;
+		}
 		r->started = true;
 	}
 	if (onground && v->origin[2] > to[2] + 24 && Route_FlatDist (v->origin, to) < 32 &&
@@ -564,6 +570,8 @@ static qboolean Route_Leg (botroute_t *r, float run_speed, botsteer_t *steer)
 
 	/* walking */
 	exact = !last && !Route_Plain (leg + 1);
+	if (exact || dist < 250)
+		run_speed = q_min(run_speed, RUN_SPEED);	/* with the boots: only where there is room */
 	if (leg->type != NAV_TELEPORT && dist < (exact ? 8 : 24) && fabs (high) < 32)
 		return true;
 	if (dist < 80 && leg->type != NAV_TELEPORT && (leg->mover < 0 || leg->boards) && !Route_Floor (to))

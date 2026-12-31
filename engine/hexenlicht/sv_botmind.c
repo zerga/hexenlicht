@@ -69,7 +69,7 @@
 #define	CHOOSE_TIME	2.0	/* between two choices of where to go */
 #define	SPOT_DIST	1000	/* an empty spot is noticed this near */
 #define	WORTH_IT	1.3f	/* another goal has to be this much better */
-#define	UNUSED_SHARE	0.25f	/* of the value of an artifact: bots don't use them yet */
+#define	UNUSED_SHARE	0.25f	/* of the value of an artifact that its skill doesn't use */
 #define	ARM_SECONDS	5	/* unarmed, it runs past an enemy for a weapon this near */
 #define	CHASE_SECONDS	10	/* the longest way to an enemy */
 #define	MAX_FAILS	3	/* routes, each within ... */
@@ -85,6 +85,11 @@
 #define	IT_WEAPON4	4
 #define	IT_WEAPON4_HEAD	16
 #define	IT_WEAPON4_STAFF 32
+
+#define	FL2_CHAINED	2048	/* flags2: on a set staff's hook (constant.hc) */
+#define	AFL_CUBES	3	/* artifact_flags: both cubes are out */
+#define	MISSED_TIME	5	/* until it thinks of a missed artifact again */
+#define	HURT_TIME	1.0	/* "being hit": the last blow is no older */
 
 #define	CLAMP(lo, x, hi)	(((x) < (lo)) ? (lo) : ((x) > (hi)) ? (hi) : (x))
 
@@ -111,14 +116,17 @@ typedef struct
 	float	sidestep;	/* chance that it sidesteps, drawn anew every second or so */
 	float	respawn;	/* seconds it lies dead */
 	int	remembers;	/* when taken items return: 0 = no, 1 = weapons, 2 = all */
+	qboolean artifacts;	/* uses all kinds, not only the flask and the Tome */
+	float	art_delay;	/* seconds from the right moment for one to its use */
+	float	art_chance;	/* that it thinks of it then */
 } botskill_t;
 
 static const botskill_t skills[NUM_BOT_SKILLS] =
 {
-	{ 0.8f, 150, 8, 0,    false, 90,  0.25f, 3.0f, 0 },
-	{ 0.5f, 250, 4, 0.5f, false, 100, 0.6f,  2.0f, 1 },
-	{ 0.3f, 400, 2, 1,    true,  110, 0.85f, 1.5f, 2 },
-	{ 0.2f, 600, 1, 1,    true,  120, 1,     1.0f, 2 }
+	{ 0.8f, 150, 8, 0,    false, 90,  0.25f, 3.0f, 0, false, 1.5f, 0.6f },
+	{ 0.5f, 250, 4, 0.5f, false, 100, 0.6f,  2.0f, 1, true,  0.8f, 0.7f },
+	{ 0.3f, 400, 2, 1,    true,  110, 0.85f, 1.5f, 2, true,  0.3f, 0.9f },
+	{ 0.2f, 600, 1, 1,    true,  120, 1,     1.0f, 2, true,  0.1f, 1 }
 };
 
 #define	WF_MELEE	1
@@ -141,11 +149,13 @@ typedef struct
 	float	speed;		/* units a second, 0 = at once */
 	float	range;		/* 0 = any */
 	float	blue, green;	/* mana needed for a shot (W_CheckNoAmmo) */
+	float	worth;		/* with the Tome: the least mana of its colours to use one for it */
 } botweapon_t;
 
-/* the scripts' weapons without the Tome of Power, by class and slot */
-static const botweapon_t weapons[MAX_PLAYER_CLASS][4] =
-{
+/* the scripts' weapons, by class and slot: first without, then with the Tome of
+ * Power, which changes what many of them do and cost */
+static const botweapon_t weapons[2][MAX_PLAYER_CLASS][4] =
+{ {
 	{	/* paladin: gauntlets, vorpal sword, axe, purifier */
 		{ WF_MELEE, 0, 0, 0, 0 },
 		{ WF_MELEE, 0, 0, 0, 0 },
@@ -177,33 +187,79 @@ static const botweapon_t weapons[MAX_PLAYER_CLASS][4] =
 		{ 0, 1500, 0, 0, 4 },
 		{ 0, 1000, 0, 6, 6 }
 	}
-};
+}, {
+	{	/* paladin: the sword throws a blade of light, three axes, a seeking ball */
+		{ WF_MELEE, 0, 0, 0, 0 },
+		{ 0, 1000, 0, 4, 0, 12 },
+		{ 0, 900, 0, 0, 8, 24 },
+		{ 0, 1000, 0, 8, 8, 24 }
+	},
+	{	/* crusader: throws the hammer, a blizzard, a tornado, three beams */
+		{ 0, 800, 0, 0, 0 },
+		{ WF_ICE, 1000, 0, 10, 0, 30 },
+		{ 0, 250, 0, 0, 20, 60 },
+		{ 0, 0, 1000, 2, 2, 30 }
+	},
+	{	/* necromancer: three seeking missiles, a bone that bursts, more ravens */
+		{ WF_MELEE, 0, 0, 0, 0 },
+		{ 0, 1000, 0, 10, 0, 30 },
+		{ 0, 1000, 0, 0, 20, 60 },
+		{ 0, 800, 0, 16, 16, 48 }
+	},
+	{	/* assassin: five exploding bolts, a grenade of grenades, a seeking scarab with chains */
+		{ WF_MELEE, 0, 0, 0, 0 },
+		{ 0, 950, 0, 10, 0, 30 },
+		{ WF_SPLASH|WF_LOB, LOB_SPEED, 600, 0, 12, 36 },
+		{ 0, 800, 0, 30, 30, 30 }
+	},
+	{	/* demoness */
+		{ 0, 800, 0, 0, 0 },
+		{ 0, 850, 0, 8, 0 },
+		{ 0, 1500, 0, 0, 10 },
+		{ 0, 1000, 0, 2, 2 }
+	}
+} };
 
 /* Slots by distance, the best first; "1" is always possible. Ordered by the
  * damage a second that bots did to a player who stood or ran to and fro
  * (TESTING.md "Bots that fight (11.5)"), not by the damage of a hit: a weapon's
  * animation often takes longer than its attack_finished. A sword or hammer
- * counts from where the bot has to run up. */
+ * counts from where the bot has to run up. With the Tome (11.7) only what is
+ * better than without: the Crusader's thrown hammer and tornado hit nobody. */
 #define	NUM_BANDS	4
 static const float band_dist[NUM_BANDS - 1] = { 80, 300, 800 };
-static const char *weapon_order[MAX_PLAYER_CLASS][NUM_BANDS] =
-{
+static const char *weapon_order[2][MAX_PLAYER_CLASS][NUM_BANDS] =
+{ {
 	{ "4213", "4231", "4321", "4321" },
 	{ "421",  "4321", "4321", "4321" },
 	{ "3421", "2431", "2431", "2431" },
 	{ "12",   "3421", "3421", "4321" },
 	{ "1",    "1",    "1",    "1"    }
-};
+}, {
+	{ "421",  "423",  "423",  "423"  },
+	{ "42",   "42",   "42",   "42"   },
+	{ "231",  "234",  "234",  "234"  },
+	{ "421",  "423",  "423",  "423"  },
+	{ "",     "",     "",     ""     }
+} };
 
 static const int weapon_bits[4] = { IT_WEAPON1, IT_WEAPON2, IT_WEAPON3, IT_WEAPON4 };
 
 typedef enum
 {
 	need_weapon2, need_weapon3, need_weapon4_head, need_weapon4_staff,
-	need_health, need_blue, need_green, need_mana, need_kratermana,
+	need_health, need_blue, need_green, need_mana,
 	need_amulet, need_bracer, need_breastplate, need_helmet,
-	need_urn, need_always
+	need_artifact
 } botneed_t;
+
+/* The artifacts' numbers in the inventory (constant.hc), in the order of the
+ * counts in entvars_t; impulse 99 + number uses one */
+typedef enum
+{
+	art_none, art_torch, art_flask, art_urn, art_krater, art_chaos, art_tome, art_summon, art_invisibility,
+	art_glyph, art_haste, art_disc, art_polymorph, art_flight, art_cube, art_icon, NUM_ARTS
+} botart_t;
 
 static const struct
 {
@@ -211,6 +267,7 @@ static const struct
 	botneed_t	need;
 	float		value;
 	float		back;		/* seconds until it returns (deathmatch 1) */
+	botart_t	art;
 } items[] =
 {
 	{ "wp_weapon2",			need_weapon2,		100, 30 },
@@ -225,13 +282,18 @@ static const struct
 	{ "item_armor_bracer",		need_bracer,		200, 30 },
 	{ "item_armor_breastplate",	need_breastplate,	200, 30 },
 	{ "item_armor_helmet",		need_helmet,		200, 30 },
-	{ "art_HealthBoost",		need_always,		60, 60 },
-	{ "art_SuperHBoost",		need_urn,		100, 60 },
-	{ "art_manaboost",		need_kratermana,	60, 60 },
-	{ "art_tomeofpower",		need_always,		90, 60 },
-	{ "art_haste",			need_always,		50, 60 },
-	{ "art_invisibility",		need_always,		60, 90 },
-	{ "art_invincibility",		need_always,		150, 120 }
+	{ "art_HealthBoost",		need_artifact,		60, 60, art_flask },
+	{ "art_SuperHBoost",		need_artifact,		100, 60, art_urn },
+	{ "art_manaboost",		need_artifact,		60, 60, art_krater },
+	{ "art_tomeofpower",		need_artifact,		90, 60, art_tome },
+	{ "art_haste",			need_artifact,		50, 60, art_haste },
+	{ "art_invisibility",		need_artifact,		60, 90, art_invisibility },
+	{ "art_invincibility",		need_artifact,		150, 120, art_icon },
+	{ "art_polymorph",		need_artifact,		70, 60, art_polymorph },
+	{ "art_cubeofforce",		need_artifact,		70, 60, art_cube },
+	{ "art_teleport",		need_artifact,		40, 60, art_chaos },
+	{ "art_blastradius",		need_artifact,		40, 60, art_disc },
+	{ "art_glyph",			need_artifact,		40, 60, art_glyph }
 };
 #define	NUM_ITEMS	((int)(sizeof(items) / sizeof(items[0])))
 #define	BACKPACK_VALUE	80
@@ -350,6 +412,13 @@ typedef struct
 	double		fail_time;	/* the last one */
 	double		no_route_time;	/* does without until */
 	botsteer_t	steer;		/* of this frame */
+
+	/* artifacts, by their number */
+	double		art_time;	/* thought about again then */
+	double		art_next;	/* the next use not before */
+	double		art_since[NUM_ARTS];	/* the right moment began, 0 = it isn't */
+	double		art_last[NUM_ARTS];	/* and was still there */
+	double		art_missed[NUM_ARTS];	/* it doesn't think of it until, 0 = it does */
 } botmind_t;
 
 static botmind_t	minds[MAX_CLIENTS];
@@ -362,6 +431,7 @@ typedef struct
 	int	item;		/* in items[] */
 	vec3_t	spot;		/* its middle */
 	int	point;		/* of the graph, -1 = no way there */
+	qboolean boots;		/* that jump needs the boots of speed */
 	qboolean leaps;		/* it hangs in the air: with this jump from the point */
 	nav_leg_t leap;
 } place_t;
@@ -389,7 +459,7 @@ static int		track_num;	/* the newest is track_num - 1 */
 static double		track_time;
 
 /* fields the engine's entvars_t doesn't have, as offsets; -1 = none */
-static int	ofs_attack_finished, ofs_sheep_time, ofs_pausetime;
+static int	ofs_attack_finished, ofs_sheep_time, ofs_pausetime, ofs_flags2;
 
 static const botskill_t *Bot_Skill (const botmind_t *mind)
 {
@@ -1173,6 +1243,52 @@ static qboolean Bot_ItemThere (const edict_t *ent)
 	return !ent->free && ent->v.solid == SOLID_TRIGGER && ent->v.modelindex;
 }
 
+static int Bot_Carries (botart_t art)
+{
+	return (int)(&sv_player->v.cnt_torch)[art - art_torch];
+}
+
+/* Does a bot of that skill and class know what to do with it? The Urn needs no hand */
+static qboolean Bot_KnowsArtifact (const botskill_t *skill, botart_t art)
+{
+	switch (art)
+	{
+	case art_flask:
+	case art_tome:
+	case art_urn:
+		return true;
+	case art_glyph:		/* the others' are for who runs away */
+		return skill->artifacts && ((int)sv_player->v.playerclass == CLASS_PALADIN ||
+						(int)sv_player->v.playerclass == CLASS_NECROMANCER);
+	case art_cube:
+		return skill->artifacts && deathmatch.integer == 1 && !teamplay.integer;	/* cube_find_target: no other mode, any player */
+	case art_torch:
+	case art_summon:
+	case art_flight:
+		return false;
+	default:
+		return skill->artifacts;
+	}
+}
+
+static float Bot_ArtifactValue (botart_t art, float value)
+{
+	const entvars_t	*v = &sv_player->v;
+	int		have = Bot_Carries (art), most = (art == art_urn) ? 2 : 15;	/* artifact_touch */
+
+	if (have >= most)
+		return 0;
+	if (!Bot_KnowsArtifact (Bot_Skill (&minds[host_client - svs.clients]), art))
+		return value * UNUSED_SHARE / (1 + have);
+	if (!((int)v->items & (IT_WEAPON2 | IT_WEAPON3 | IT_WEAPON4)))
+		value *= 0.5f;		/* a weapon first */
+	if (art == art_flask || art == art_urn)
+		return value;
+	if (art == art_krater && v->max_mana > 0)	/* as good as mana, and to keep */
+		value *= q_max(0.3f, 1 - (v->bluemana + v->greenmana) / (2 * v->max_mana));
+	return value / (1 + have);
+}
+
 /* What an item of that kind is worth to the bot now, 0 = nothing */
 static float Bot_KindValue (int i)
 {
@@ -1193,8 +1309,6 @@ static float Bot_KindValue (int i)
 
 	switch (items[i].need)
 	{
-	case need_urn:
-		return (v->cnt_sh_boost >= 2) ? 0 : items[i].value;	/* no more in deathmatch */
 	case need_weapon2:
 		return (own & IT_WEAPON2) ? again * 2 * blue : items[i].value;
 	case need_weapon3:
@@ -1213,7 +1327,6 @@ static float Bot_KindValue (int i)
 	case need_green:
 		return items[i].value * green;
 	case need_mana:
-	case need_kratermana:
 		return items[i].value * (blue + green) / 2;
 	case need_amulet:
 		return items[i].value * armor_share[playerclass][0] * (1 - v->armor_amulet / 20);
@@ -1224,7 +1337,7 @@ static float Bot_KindValue (int i)
 	case need_helmet:
 		return items[i].value * armor_share[playerclass][3] * (1 - v->armor_helmet / 20);
 	default:
-		return items[i].value * UNUSED_SHARE;
+		return Bot_ArtifactValue (items[i].art, items[i].value);
 	}
 }
 
@@ -1364,10 +1477,15 @@ static void Bot_FindPlaces (void)
 		for (j = 0; j < 3; j++)
 			place->spot[j] = (ent->v.absmin[j] + ent->v.absmax[j]) / 2;
 		place->point = Nav_PointIn (ent->v.absmin, ent->v.absmax);
-		place->leaps = false;
+		place->leaps = place->boots = false;
 		if (place->point < 0)
 		{	/* it hangs in the air */
-			place->point = Nav_LeapIn (ent->v.absmin, ent->v.absmax, &place->leap);
+			place->point = Nav_LeapIn (ent->v.absmin, ent->v.absmax, 0, &place->leap);
+			if (place->point < 0)
+			{	/* with the boots of speed? */
+				place->point = Nav_LeapIn (ent->v.absmin, ent->v.absmax, NAV_HASTE_SPEED, &place->leap);
+				place->boots = (place->point >= 0);
+			}
 			place->leaps = (place->point >= 0);
 		}
 		num_places++;
@@ -1427,6 +1545,16 @@ static void Bot_Observe (int slot, const botskill_t *skill)
 	}
 }
 
+/* The boots of speed, for a jump that many seconds from here */
+static qboolean Bot_HasBoots (const botmind_t *mind, float seconds)
+{
+	const entvars_t	*v = &sv_player->v;
+
+	if (((int)v->artifact_active & ART_HASTE) && v->haste_time > sv.time + 1.5 * seconds + 4)
+		return true;
+	return v->cnt_haste > 0 && Bot_KnowsArtifact (Bot_Skill (mind), art_haste);
+}
+
 /* The place with the best value for the time it takes, and the way there. Only
  * weapons: for who has none, with an enemy near. False = nothing */
 static qboolean Bot_ChooseGoal (botmind_t *mind, qboolean only_weapons)
@@ -1461,6 +1589,8 @@ static qboolean Bot_ChooseGoal (botmind_t *mind, qboolean only_weapons)
 			continue;
 		if (only_weapons && (items[places[i].item].need > need_weapon4_staff || seconds[i] > ARM_SECONDS))
 			continue;
+		if (places[i].boots && !Bot_HasBoots (mind, seconds[i]))
+			continue;
 		score = Bot_KindValue (places[i].item);
 		score /= seconds[i] + 2;
 		if (i == mind->goal)
@@ -1477,7 +1607,7 @@ static qboolean Bot_ChooseGoal (botmind_t *mind, qboolean only_weapons)
 			return true;
 		for (i = 0; i < num_places; i++)
 		{
-			if (seconds[i] > 2 && sv.time >= place_avoid[slot][i] && Bot_Random () * ++count < 1)
+			if (seconds[i] > 2 && !places[i].boots && sv.time >= place_avoid[slot][i] && Bot_Random () * ++count < 1)
 				best = i;
 		}
 	}
@@ -1563,7 +1693,8 @@ static void Bot_FollowRoute (botmind_t *mind, const botskill_t *skill)
 {
 	const entvars_t	*v = &sv_player->v;
 	int		slot = mind - minds, i;
-	float		run = RUN_FORWARD * ((v->hasted > 0) ? q_min(v->hasted, 1) : 1);
+	/* as CL_BaseMove: no running on top of Haste */
+	float		run = (v->hasted > 1) ? 0.5f * RUN_FORWARD * v->hasted : RUN_FORWARD * ((v->hasted > 0) ? v->hasted : 1);
 
 	mind->breaks = 0;
 	switch (BotRoute_Follow (slot, run, &mind->steer))
@@ -1653,11 +1784,16 @@ static int Bot_HeldSlot (void)
 	return 0;
 }
 
+static qboolean Bot_HasTome (void)
+{
+	return ((int)sv_player->v.artifact_active & ART_TOMEOFPOWER) != 0;
+}
+
 static const botweapon_t *Bot_Weapon (int slot)
 {
 	int	playerclass = CLAMP(1, (int)sv_player->v.playerclass, MAX_PLAYER_CLASS);
 
-	return &weapons[playerclass - 1][slot];
+	return &weapons[Bot_HasTome ()][playerclass - 1][slot];
 }
 
 /* A block of ice: the ice mace does nothing to it, any other hit breaks it */
@@ -1690,7 +1826,7 @@ static void Bot_ChooseWeapon (botmind_t *mind, float dist)
 
 	for (band = 0; band < NUM_BANDS - 1 && dist > band_dist[band]; band++)
 		;
-	for (order = weapon_order[playerclass - 1][band]; *order; order++)
+	for (order = weapon_order[Bot_HasTome ()][playerclass - 1][band]; *order; order++)
 	{
 		slot = *order - '1';
 		if (Bot_CanUse (mind, slot, dist))
@@ -1930,6 +2066,220 @@ static void Bot_Fire (botmind_t *mind, const botweapon_t *weapon, qboolean fire)
 	}
 	else if (fire)
 		v->button0 = 1;
+}
+
+/*
+===============================================================================
+
+ARTIFACTS
+
+===============================================================================
+*/
+
+/* A Tome is worth its use if a weapon that gains by it can shoot for a while */
+static qboolean Bot_TomeWorth (float dist)
+{
+	const entvars_t	*v = &sv_player->v;
+	int		band, slot, playerclass = CLAMP(1, (int)v->playerclass, MAX_PLAYER_CLASS) - 1;
+	const char	*order;
+
+	for (band = 0; band < NUM_BANDS - 1 && dist > band_dist[band]; band++)
+		;
+	for (order = weapon_order[1][playerclass][band]; *order; order++)
+	{
+		const botweapon_t	*weapon;
+
+		slot = *order - '1';
+		weapon = &weapons[1][playerclass][slot];
+		if (!((int)v->items & weapon_bits[slot]) || (weapon->range && dist > weapon->range))
+			continue;
+		if ((weapon->flags & WF_SPLASH) && dist <= SPLASH_DIST)
+			continue;
+		if ((!weapon->blue || v->bluemana >= weapon->worth) && (!weapon->green || v->greenmana >= weapon->worth))
+			return true;
+	}
+	return false;
+}
+
+/* An enemy's missile that it has had the time to see coming is close */
+static qboolean Bot_MissileComes (const botskill_t *skill)
+{
+	const entvars_t	*v = &sv_player->v;
+	vec3_t		body, eye, way;
+	int		i, owner;
+	float		speed, dist;
+
+	VectorCopy (v->origin, body);
+	body[2] += BODY_HEIGHT;
+	VectorAdd (v->origin, v->view_ofs, eye);
+	for (i = svs.maxclients + 1; i < sv.num_edicts; i++)
+	{
+		edict_t	*ent = EDICT_NUM(i);
+
+		if (ent->free || (ent->v.movetype != MOVETYPE_FLYMISSILE && ent->v.movetype != MOVETYPE_BOUNCEMISSILE))
+			continue;
+		if (!strcmp (PR_GetString (ent->v.classname), "hook"))
+			continue;	/* a set staff's chain: UseBlast leaves it alone */
+		owner = NUM_FOR_EDICT(PROG_TO_EDICT(ent->v.owner));
+		if (owner < 1 || owner > svs.maxclients || !Bot_IsEnemy (owner - 1))
+			continue;
+		VectorSubtract (body, ent->v.origin, way);
+		dist = VectorNormalize (way);
+		speed = VectorLength (ent->v.velocity);
+		if (dist > 180 || speed < 100 || DotProduct (way, ent->v.velocity) < 0.9 * speed)
+			continue;
+		if (Bot_FlatDist (ent->v.origin, svs.clients[owner - 1].edict->v.origin) < skill->reaction * speed)
+			continue;
+		if (Bot_InView (ent->v.origin, skill->fov) && Bot_TraceLine (eye, ent->v.origin, MOVE_NOMONSTERS, sv_player).fraction == 1)
+			return true;
+	}
+	return false;
+}
+
+/* Does it look at the enemy, to throw something at it? */
+static qboolean Bot_OnTarget (const botmind_t *mind)
+{
+	const float	*view = sv_player->v.v_angle;
+	vec3_t		shot, spot;
+	float		pitch;
+
+	VectorCopy (sv_player->v.origin, shot);
+	shot[2] += SHOT_HEIGHT(&sv_player->v);
+	VectorCopy (mind->enemy_spot, spot);
+	spot[2] += BODY_HEIGHT;
+	pitch = -atan2 (spot[2] - shot[2], q_max(Bot_FlatDist (shot, spot), 1)) * (180 / M_PI);
+	return fabs (Bot_AngleDelta (Bot_YawTo (shot, spot), view[YAW])) < 6 && fabs (pitch - view[PITCH]) < 6 &&
+		Bot_TraceLine (shot, spot, MOVE_NOMONSTERS, sv_player).fraction == 1;
+}
+
+/* Is this the moment for it? Only from what a player knows: its own state, and
+ * the enemy as far as it is seen. moment_now: it has had its time to react */
+typedef enum { moment_no, moment_yes, moment_now } botmoment_t;
+
+static botmoment_t Bot_WantsArtifact (const botmind_t *mind, const botskill_t *skill, botart_t art)
+{
+	const entvars_t	*v = &sv_player->v;
+	const edict_t	*enemy = (mind->enemy >= 0 && mind->enemy_visible) ? svs.clients[mind->enemy].edict : NULL;
+	qboolean	hit = sv.time - mind->hurt_last < HURT_TIME && mind->hurt_last, melee, armed;
+	qboolean	unseen = enemy && ((int)enemy->v.effects & EF_NODRAW);	/* the scripts' seekers can't find it */
+	float		dist = enemy ? Bot_FlatDist (v->origin, mind->enemy_spot) : 0;
+
+	if ((int)Bot_Field (sv_player, ofs_flags2) & FL2_CHAINED)
+		return art == art_disc || art == art_chaos;	/* nothing else works then */
+	if (Bot_Field (sv_player, ofs_sheep_time) > sv.time)
+		return art == art_tome && Bot_Field (sv_player, ofs_sheep_time) > sv.time + 3;
+	if (enemy && ((int)enemy->v.artifact_active & ART_INVINCIBILITY) && art != art_flask && art != art_chaos)
+		enemy = NULL;		/* nothing hurts it now: a waste */
+	melee = (Bot_Weapon (mind->want)->flags & WF_MELEE) != 0;
+	armed = ((int)v->items & (IT_WEAPON2 | IT_WEAPON3 | IT_WEAPON4)) != 0;
+
+	switch (art)
+	{
+	case art_flask:
+		return v->health <= v->max_health - 25 && (enemy || (mind->hurt_last && sv.time - mind->hurt_last < 3));
+	case art_krater:
+		return armed && v->max_mana > 0 && v->bluemana < v->max_mana / 4 && v->greenmana < v->max_mana / 4;
+	case art_tome:
+		return enemy && !((int)v->artifact_active & ART_TOMEOFPOWER) && Bot_TomeWorth (dist);
+	case art_icon:
+		return enemy && hit && v->health < v->max_health * 0.8f && !((int)v->artifact_active & ART_INVINCIBILITY);
+	case art_chaos:
+		return hit && v->health < 25 && !v->cnt_h_boost && !v->cnt_sh_boost &&
+			!((int)v->artifact_active & ART_INVINCIBILITY);
+	case art_disc:
+		if (Bot_MissileComes (skill))
+			return moment_now;
+		return enemy && dist < 150 && fabs (mind->enemy_spot[2] - v->origin[2]) < 100 && !melee;
+	case art_polymorph:
+		return enemy && dist > 60 && dist < 400 && strcmp (PR_GetString (enemy->v.model), "models/sheep.mdl") &&
+			Bot_OnTarget (mind);
+	case art_invisibility:
+		return enemy && dist > 400 && !((int)v->artifact_active & ART_INVISIBILITY);
+	case art_haste:
+		return enemy && melee && dist > 200 && dist < 800 && !((int)v->artifact_active & ART_HASTE);
+	case art_glyph:
+		if ((int)v->playerclass == CLASS_PALADIN)	/* 700 ahead and 200 up: comes down to the same height at 350 */
+			return enemy && dist > 200 && dist < 420 && Bot_OnTarget (mind);
+		return enemy && !unseen && dist > 200 && dist < 800;	/* goes off within 100 units of a target */
+	case art_cube:
+		return enemy && !unseen && dist < 500 && ((int)v->artifact_flags & AFL_CUBES) != AFL_CUBES;
+	default:
+		return false;
+	}
+}
+
+/* Uses one, by the impulse of a person's key */
+static void Bot_UseArtifact (botmind_t *mind, const botskill_t *skill, botart_t art)
+{
+	entvars_t	*v = &sv_player->v;
+
+	if ((int)Bot_Field (sv_player, ofs_flags2) & FL2_CHAINED)
+	{	/* only this one gets through (ImpulseCommands) */
+		v->inventory = art;
+		v->impulse = 23;
+	}
+	else
+		v->impulse = 99 + art;
+	mind->art_next = sv.time + 0.3 + skill->art_delay;
+	if (art == art_glyph)
+		mind->art_missed[art] = sv.time + MISSED_TIME;	/* not all of them at one enemy */
+	else if (art == art_polymorph || art == art_chaos)
+		mind->art_missed[art] = sv.time + 1;		/* until this one has worked */
+	mind->art_since[art] = 0;
+	if (art == art_chaos)
+	{	/* somewhere else in a moment */
+		BotRoute_Clear (mind - minds);
+		mind->routed = mind->chases = false;
+		mind->goal = mind->enemy = -1;
+		mind->enemy_visible = false;
+		mind->hurt_time = mind->hurt_last = 0;
+	}
+}
+
+static void Bot_Artifacts (botmind_t *mind, const botskill_t *skill)
+{
+	/* the most urgent first */
+	static const botart_t	order[] = { art_disc, art_chaos, art_icon, art_flask, art_polymorph, art_tome,
+						art_krater, art_cube, art_glyph, art_haste, art_invisibility };
+	int	i;
+
+	if (sv.time < mind->art_time)
+		return;
+	mind->art_time = sv.time + DECIDE_TIME;
+
+	for (i = 0; i < (int)(sizeof(order) / sizeof(order[0])); i++)
+	{
+		botart_t	art = order[i];
+		botmoment_t	moment;
+
+		if (!Bot_Carries (art) || !Bot_KnowsArtifact (skill, art))
+			continue;
+		if (mind->art_missed[art] && sv.time >= mind->art_missed[art])
+			mind->art_missed[art] = mind->art_since[art] = 0;
+		moment = Bot_WantsArtifact (mind, skill, art);
+		if (moment == moment_no)
+		{	/* gone for an instant doesn't count */
+			if (sv.time - mind->art_last[art] > 0.5)
+				mind->art_since[art] = 0;
+			continue;
+		}
+		mind->art_last[art] = sv.time;
+		if (mind->art_missed[art])
+			continue;
+		if (!mind->art_since[art])
+		{
+			mind->art_since[art] = sv.time;
+			if (Bot_Random () > skill->art_chance)
+			{
+				mind->art_missed[art] = sv.time + MISSED_TIME;
+				continue;
+			}
+		}
+		if (sv.time < mind->art_next || (moment != moment_now && sv.time - mind->art_since[art] < skill->art_delay))
+			continue;
+		Bot_UseArtifact (mind, skill, art);
+		return;
+	}
 }
 
 /*
@@ -2279,6 +2629,9 @@ void BotMind_Think (int slot)
 		Bot_Turn (GLANCE_TURN * skill->turn, 0, Bot_LookAround (mind, skill));
 	}
 
+	Bot_Artifacts (mind, skill);
+	if (mind->routed && mind->steer.haste)
+		v->impulse = 99 + art_haste;	/* it stands where the jump begins */
 	Bot_Move (mind);
 }
 
@@ -2308,6 +2661,7 @@ void BotMind_Spawn (int slot)
 	ofs_attack_finished = Bot_FieldOffset ("attack_finished");
 	ofs_pausetime = Bot_FieldOffset ("pausetime");
 	ofs_sheep_time = Bot_FieldOffset ("sheep_time");
+	ofs_flags2 = Bot_FieldOffset ("flags2");
 }
 
 float BotMind_RespawnDelay (int slot)
