@@ -362,6 +362,8 @@ typedef struct
 	int	item;		/* in items[] */
 	vec3_t	spot;		/* its middle */
 	int	point;		/* of the graph, -1 = no way there */
+	qboolean leaps;		/* it hangs in the air: with this jump from the point */
+	nav_leg_t leap;
 } place_t;
 
 static place_t		places[MAX_PLACES];
@@ -1362,6 +1364,12 @@ static void Bot_FindPlaces (void)
 		for (j = 0; j < 3; j++)
 			place->spot[j] = (ent->v.absmin[j] + ent->v.absmax[j]) / 2;
 		place->point = Nav_PointIn (ent->v.absmin, ent->v.absmax);
+		place->leaps = false;
+		if (place->point < 0)
+		{	/* it hangs in the air */
+			place->point = Nav_LeapIn (ent->v.absmin, ent->v.absmax, &place->leap);
+			place->leaps = (place->point >= 0);
+		}
 		num_places++;
 	}
 }
@@ -1488,7 +1496,7 @@ static qboolean Bot_ChooseGoal (botmind_t *mind, qboolean only_weapons)
 	if (kept)
 		return true;
 	mind->chases = false;
-	mind->routed = BotRoute_To (slot, places[best].point);
+	mind->routed = BotRoute_To (slot, places[best].point, places[best].leaps ? &places[best].leap : NULL);
 	if (!mind->routed)
 	{
 		place_avoid[slot][best] = sv.time + 20;
@@ -1540,7 +1548,7 @@ static qboolean Bot_Chase (botmind_t *mind)
 	point = Nav_Point (mind->enemy_spot, 0);
 	if (point < 0 || (mind->routed && mind->chases && point == BotRoute_Goal (slot)))
 		return mind->routed && mind->chases;	/* it is in the air, or stands still */
-	if (!BotRoute_To (slot, point) || BotRoute_SecondsLeft (slot) > CHASE_SECONDS)
+	if (!BotRoute_To (slot, point, NULL) || BotRoute_SecondsLeft (slot) > CHASE_SECONDS)
 	{
 		BotRoute_Clear (slot);
 		mind->routed = mind->chases = false;
@@ -1970,6 +1978,11 @@ static void Bot_Decide (botmind_t *mind, const botskill_t *skill)
 		burns = true;		/* jumping out of it */
 	else
 		mind->burn_start = 0;
+	if (mind->routed && BotRoute_Leaps (slot) && !((int)v->flags & FL_ONGROUND) && v->waterlevel < 2)
+	{	/* its way falls through a sheet of it */
+		burns = false;
+		mind->burn_time = mind->burn_start = 0;
+	}
 
 	deep = Bot_Deep (v->origin);
 	if (!deep && v->waterlevel >= 2 && v->watertype == CONTENTS_WATER && !((int)v->flags & FL_ONGROUND))

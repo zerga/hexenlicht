@@ -41,6 +41,8 @@ within 20 units that can be walked to straight.
 | Doors | don't block; the link names the door and how it opens: by touch, by a shot, or by a button or trigger to be used first, whose `delay` and the door's own sliding time decide when it can be passed. One that needs a puzzle piece stays shut |
 | Breakables | as doors, by a shot |
 | Trapdoors, breakable floors | floor while shut, and a fall through once open. Not floor: a door that opens by touch, or by a trigger lying on it |
+| Lava and slime | not entered, but a sheet that is fallen through in 0.12 s to a safe floor, never deeper than the waist, is (it burns once, 5 points: `ravdm1`'s Tome of Power is below one); 3 s dearer than it is |
+| Items that hang (spawnflag 1) | reached by a jump straight up below them, else by one toward them from up to 300 units away that lands safely behind (`Nav_LeapIn`) |
 | Lifts | `func_plat`, `func_newplat`, and a `func_door` whose top is a floor at both ends: a ride between the ends; away from its rest it is boarded only while its button holds it there. One that rests up is no floor to walk across once it was called, or if it goes down by touch |
 | Statues, barrels | in the way, from the running server's entities. `navcheck` doesn't know their sizes and ignores them |
 | `trigger_hurt`, `trigger_push`, `trigger_changelevel` | never entered |
@@ -82,3 +84,6 @@ without getting nearer to the goal; a leg that takes too long fails the route.
   left at its other end. The search remembers only the last button, so a
   trapdoor opened for good by an earlier one counts as shut again.
 - Items on a crate too high to climb: they stay up there when it breaks.
+- Two of `ravdm1` to `ravdm5`'s items that hang in the air: `ravdm1`'s Icon of
+  the Defender (over a teleporter's exit) and `ravdm3`'s Tome of Power at
+  0 576 316 (behind an edge that stops the jump).

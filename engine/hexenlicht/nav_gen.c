@@ -75,6 +75,7 @@
 #define CAREFUL_SPEED	100.0f		/* beside a drop */
 #define SWIM_SPEED	140.0f		/* 0.7 of walking */
 #define FRAME		0.02f
+#define SHEET_FRAMES	6		/* to fall through a thin sheet of lava: it burns every 0.5 s */
 #define FOREVER		1e9f
 
 #define CONTENTS_EMPTY_	-1
@@ -158,6 +159,7 @@ typedef struct
 	int		floor;		/* mover stood on, -1 = none */
 	int		tele;		/* the entity */
 	int		wet;
+	int		passed;		/* nav.aim */
 	float		seconds;
 } move_t;
 
@@ -186,6 +188,7 @@ static struct
 	int		teleports[MAX_ENTS], num_teleports;
 	unsigned char	liquid[LIQUID_COLUMNS][LIQUID_COLUMNS];	/* columns with a liquid in them */
 	int		through;	/* a trapdoor that is open for the traces, -1 = none, or ALL_OPEN */
+	const float	*aim;		/* Fly notes whether it passes this place, NULL = none */
 	int		full;		/* ran out of points */
 	int		ignored;	/* trains, crushers, pushes: not looked at */
 } nav;
@@ -802,12 +805,19 @@ static void Walk (const config_t *cfg, const float *from, const float *to, move_
 	m->kind = END_REACHED;
 }
 
+/* does the player's box at p take an item that hangs there, with something to spare? */
+static int Passes (const float *p, const float *item)
+{
+	return fabsf (p[0] - item[0]) <= HALF + 4 && fabsf (p[1] - item[1]) <= HALF + 4
+		&& p[2] + TALL >= item[2] + 6 && p[2] <= item[2] - 6;
+}
+
 /* through the air, or out of the water (climb) */
 static void Fly (const config_t *cfg, const float *from, const float *dir, float speed, float rise, int climb, move_t *m)
 {
 	float		vel[3], next[3];
 	nav_trace_t	t;
-	int		hit, i, feet, waist;
+	int		hit, i, feet, waist, burnt = 0;
 
 	StartMove (m, from);
 	feet = ContentsAt (from, 1);
@@ -833,11 +843,15 @@ static void Fly (const config_t *cfg, const float *from, const float *dir, float
 		/* nothing at the feet: nothing above them either (a liquid's
 		 * surface is up) */
 		waist = feet <= CONTENTS_WATER_ ? ContentsAt (m->pos, WAIST) : feet;
+		if ((feet == CONTENTS_LAVA_ || feet == CONTENTS_SLIME_) && waist != CONTENTS_LAVA_ && waist != CONTENTS_SLIME_ && vel[2] < 0 && t.fraction == 1 && ++burnt <= SHEET_FRAMES)
+			feet = waist = CONTENTS_EMPTY_;	/* maybe only a sheet with a room below it: that burns once */
 		if (DeadlyIn (m->pos, feet, waist))
 		{
 			m->kind = END_BAD;
 			return;
 		}
+		if (nav.aim && Passes (m->pos, nav.aim))
+			m->passed = 1;
 		m->tele = TeleportAt (m->pos);
 		if (m->tele >= 0)
 		{
@@ -852,6 +866,8 @@ static void Fly (const config_t *cfg, const float *from, const float *dir, float
 			{
 				m->floor = hit;
 				m->wet = Wet (m->pos);
+				if (burnt)
+					m->seconds += 3;	/* not without a reason */
 				m->kind = END_REACHED;
 				return;
 			}
@@ -1914,13 +1930,20 @@ static int SpawnHere (const ent_t *e, int any)
 	return any ? IsSpawn (e) : Is (e, "info_player_start");
 }
 
-/* an item's box once it has dropped to the floor */
+/* an item's box once it has dropped to the floor. One with the spawnflag
+ * FLOATING hangs where it is, without a size (PlaceItem, items.hc) */
 static void ItemBox (const ent_t *e, float *mins, float *maxs)
 {
 	float	p[3];
 	int	i;
 
 	Copy (e->origin, p);
+	if (e->flags & 1)
+	{
+		Set (mins, p[0] - 8, p[1] - 8, p[2] + 6);
+		Set (maxs, p[0] + 8, p[1] + 8, p[2] + 6);
+		return;
+	}
 	for (i = 0; i < 128 && nav.h.contents (p) != CONTENTS_SOLID_; i++)
 		p[2] -= 4;
 	if (i == 0 || i == 128)
@@ -1941,11 +1964,106 @@ static void ItemBox (const ent_t *e, float *mins, float *maxs)
 	Set (maxs, p[0] + 8, p[1] + 8, p[2] + 32);
 }
 
-/* a point that touches the item; -1 = none */
+static int NodeNear (const float *pos, int leaving);
+
+/* how well a player's box that jumps from a, dir times speed, passes through a
+ * box: the distance of the middles, < 0 = not, or only just. dir NULL: straight up */
+static float LeapPast (const float *a, const float *dir, float speed, float rise, float end, const float *mid)
+{
+	float	p[3], t, d, best = -1;
+
+	for (t = 0; ; t += FRAME)
+	{
+		p[0] = a[0] + (dir ? dir[0] * speed * t : 0);
+		p[1] = a[1] + (dir ? dir[1] * speed * t : 0);
+		p[2] = a[2] + rise * t - nav.h.gravity * t * t / 2;
+		if (rise - nav.h.gravity * t < 0 && p[2] <= end)
+			return best;
+		if (!Passes (p, mid))
+			continue;
+		d = Dist2D (p, mid);
+		if (best < 0 || d < best)
+			best = d;
+	}
+}
+
+/* For a box in the air: the point to jump from, and the jump: straight up, or
+ * else toward it and on to a floor behind it. -1 = none */
+int Nav_LeapIn (const float *mins, const float *maxs, nav_leg_t *leap)
+{
+	float	mid[3], top[3], d, best_dist = 1e9f;
+	int	i, hit, best = -1;
+	config_t	cfg;
+	nav_trace_t	tr;
+
+	if (!nav.ready || nav.h.gravity <= 0)
+		return -1;
+	cfg.mover = -1;
+	memset (leap, 0, sizeof(*leap));
+	leap->type = NAV_JUMP;
+	leap->press = leap->mover = -1;
+	Set (mid, (mins[0] + maxs[0]) / 2, (mins[1] + maxs[1]) / 2, (mins[2] + maxs[2]) / 2);
+	for (i = 0; i < nav.num_nodes; i++)
+	{
+		const node_t	*n = &nav.nodes[i];
+
+		if (n->mover >= 0 || !n->ground || n->wet)
+			continue;
+		d = LeapPast (n->pos, NULL, 0, JUMP_SPEED, n->pos[2], mid);
+		if (d < 0 || d >= best_dist)
+			continue;
+		Set (top, n->pos[0], n->pos[1], mid[2] + 6 - TALL);
+		if (top[2] < n->pos[2])
+			top[2] = n->pos[2];
+		Trace (&cfg, n->pos, top, &tr, &hit);
+		if (tr.startsolid || tr.fraction < 1)
+			continue;
+		best_dist = d;
+		best = i;
+		Copy (n->pos, leap->pos);
+	}
+	if (best >= 0)
+		return best;
+	for (i = 0; i < nav.num_nodes; i++)
+	{
+		const node_t	*n = &nav.nodes[i];
+		float		dir[3], back[3], speed, dist = Dist2D (n->pos, mid);
+
+		if (n->mover >= 0 || !n->ground || n->wet || dist < 1 || dist > 300 || dist >= best_dist)
+			continue;
+		Set (dir, (mid[0] - n->pos[0]) / dist, (mid[1] - n->pos[1]) / dist, 0);
+		for (speed = WALK_SPEED; speed <= RUN_SPEED; speed += RUN_SPEED - WALK_SPEED)
+		{
+			move_t	m;
+
+			if (LeapPast (n->pos, dir, speed, JUMP_SPEED, n->pos[2] - 100, mid) < 0)
+				continue;
+			Set (back, n->pos[0] - dir[0] * NAV_RUNUP (speed), n->pos[1] - dir[1] * NAV_RUNUP (speed), n->pos[2]);
+			Walk (&cfg, n->pos, back, &m);
+			if (m.kind != END_REACHED || m.door >= 0)
+				continue;
+			nav.aim = mid;
+			Fly (&cfg, n->pos, dir, speed, JUMP_SPEED, 0, &m);
+			nav.aim = NULL;
+			if (m.kind != END_REACHED || m.door >= 0 || !m.passed ||
+				!LandsAt (&cfg, n->pos, m.pos, NAV_JUMP, speed, -1) || NodeNear (m.pos, 1) < 0)
+				continue;
+			best_dist = dist;
+			best = i;
+			leap->speed = speed;
+			Copy (m.pos, leap->pos);
+			break;
+		}
+	}
+	return best;
+}
+
+/* a point that touches the item, or to jump at it from; -1 = none */
 static int ItemNode (const ent_t *e)
 {
 	float	mins[3], maxs[3], best_dist = 1e9f, d;
 	int	i, best = -1;
+	nav_leg_t	leap;
 
 	ItemBox (e, mins, maxs);
 	for (i = 0; i < nav.num_nodes; i++)
@@ -1959,7 +2077,7 @@ static int ItemNode (const ent_t *e)
 			best = i;
 		}
 	}
-	return best;
+	return (best < 0 && nav.ready && (e->flags & 1)) ? Nav_LeapIn (mins, maxs, &leap) : best;
 }
 
 /* a point at each item no point touches yet, from the ones around it */

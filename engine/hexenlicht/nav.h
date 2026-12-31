@@ -93,6 +93,9 @@ int	Nav_Route (const float *from, const float *to, nav_leg_t *legs, int max, flo
  * stands or swims, maybe on a lift. -1 = none */
 int	Nav_Point (const float *pos, int leaving);
 int	Nav_PointIn (const float *mins, const float *maxs);	/* one where a player touches that box; -1 = none */
+/* the same for a box in the air: where to jump from, and the jump: a leg to
+ * put behind a route to that point. Speed 0: straight up */
+int	Nav_LeapIn (const float *mins, const float *maxs, nav_leg_t *leap);
 /* the seconds from one point to each of the others, < 0 = not reached */
 void	Nav_Times (int from, const int *to, int num, float *seconds);
 int	Nav_RoutePoints (int from, int to, nav_leg_t *legs, int max, float *seconds);

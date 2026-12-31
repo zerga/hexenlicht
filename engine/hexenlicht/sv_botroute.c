@@ -48,6 +48,8 @@ typedef struct
 	int		num;		/* 0 = no route */
 	int		cur;		/* the leg it is on */
 	int		goal;		/* point */
+	nav_leg_t	leap;		/* from there, at something in the air */
+	qboolean	leaps;
 	float		seconds;	/* the whole route's */
 	double		leg_end;	/* stuck after this */
 	vec3_t		leg_from;	/* where it was when the leg began: not the point before, if a corner is cut */
@@ -167,14 +169,22 @@ static qboolean Route_Make (botroute_t *r, int point)
 	r->goal = point;
 	if (from < 0 || point < 0)
 		return false;
-	r->num = Nav_RoutePoints (from, point, r->legs, MAX_LEGS, &r->seconds);
+	r->num = Nav_RoutePoints (from, point, r->legs, MAX_LEGS - 1, &r->seconds);
+	if (r->num && r->leaps)
+	{
+		r->legs[r->num++] = r->leap;
+		r->seconds += 1;
+	}
 	VectorCopy (sv_player->v.origin, r->last);
 	Route_StartLeg (r, 0);
 	return r->num > 0;
 }
 
-qboolean BotRoute_To (int slot, int point)
+qboolean BotRoute_To (int slot, int point, const nav_leg_t *leap)
 {
+	routes[slot].leaps = (leap != NULL);
+	if (leap)
+		routes[slot].leap = *leap;
 	routes[slot].replans = 0;
 	routes[slot].least = 1e9f;
 	return Route_Make (&routes[slot], point);
@@ -376,6 +386,17 @@ static qboolean Route_Air (botroute_t *r, const nav_leg_t *leg, nav_linktype_t t
 	float		len = Route_FlatDist (start, to), dir[2], along, aside, runup;
 	vec3_t		back;
 
+	if (len < 1 && type == NAV_JUMP)
+	{	/* straight up, at something in the air */
+		if (r->leapt && onground)
+			return true;
+		Route_Head (steer, start, SLOW_SPEED, true);
+		if (!onground && r->jumped)
+			r->leapt = true;
+		else if (onground && Route_FlatDist (v->origin, start) < 8 && Route_FlatDist (vec3_origin, v->velocity) < 60)
+			steer->jump = r->jumped = r->started = true;
+		return false;
+	}
 	if (len < 1)
 	{	/* straight down, through a trapdoor */
 		if (onground && fabs (v->origin[2] - to[2]) < 24)

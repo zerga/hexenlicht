@@ -17,6 +17,8 @@
 #ifndef SV_BOTROUTE_H
 #define SV_BOTROUTE_H
 
+#include "nav.h"
+
 /* What to do in this frame to get on */
 typedef struct
 {
@@ -34,8 +36,8 @@ typedef enum { route_none, route_follows, route_arrived, route_failed } botroute
 
 void BotRoute_Clear (int slot);
 /* From where host_client (sv_player) is to a point of the graph (nav.h);
- * false = no way */
-qboolean BotRoute_To (int slot, int point);
+ * false = no way. leap: a jump to end it with (Nav_LeapIn), or NULL */
+qboolean BotRoute_To (int slot, int point, const nav_leg_t *leap);
 /* Once a frame while on the way. route_failed: it is stuck, or was carried off
  * too often */
 botroute_state_t BotRoute_Follow (int slot, float run_speed, botsteer_t *steer);
