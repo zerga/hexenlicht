@@ -45,6 +45,8 @@ botroute_state_t BotRoute_Follow (int slot, float run_speed, botsteer_t *steer);
 qboolean BotRoute_Swims (int slot);	/* the water it is in is part of the way */
 qboolean BotRoute_Leaps (int slot);	/* in the middle of a jump or fall: not to be left now */
 qboolean BotRoute_Busy (int slot);	/* more than walking: a run-up, a lift, a button, water */
+qboolean Route_Crosses (const float *from, const float *to, const float *a, const float *b);	/* a walk, the line from a to b */
+qboolean BotRoute_Crosses (int slot, const float *a, const float *b);	/* the rest of the route */
 int BotRoute_Goal (int slot);		/* the point it leads to, -1 = no route */
 float BotRoute_SecondsLeft (int slot);
 

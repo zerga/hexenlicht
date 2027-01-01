@@ -4140,6 +4140,13 @@ overlay, and a measuring mode.
   `art_delay`, and may be missed (`art_chance`). `Bot_KnowsArtifact` says what
   a skill and class use, `Bot_ArtifactValue` what one is worth on the way.
   `weapons` and `weapon_order` have a second half for the Tome of Power.
+- **Retreating** (`sv_botmind.c`, 11.8, DECISIONS N16–N18): `Bot_Retreat` says
+  whether, `Bot_FindRefuge` where to, comparing `Nav_Times` from the bot and
+  from the enemy's last place; it is looked for anew every second. The state
+  `bot_retreat` moves by the route as `bot_collect` does and lets
+  `Bot_WantsArtifact` use what is for escaping. An Assassin first turns to the
+  wall (`trap_yaw`), then `Bot_ThrowTripwire` throws and keeps the wire's two ends,
+  which `Bot_WalkDist` and `Bot_RouteTo` treat as a wall for her.
 - **Bot routes** (`nav_gen.c`, `nav_cmds.c`, 11.3; not the renderer): the
   graph of ways through a map and the `nav_*` commands, see
   [NAVIGATION.md](NAVIGATION.md).
