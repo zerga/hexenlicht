@@ -1564,6 +1564,48 @@ chained with a disc or Chaos Device 18 (all skills together; the rest were later
 or missed it); without one next to none were. The share of its life a bot has a better weapon
 is as before within 5 points (ravdm1 to 5: 64, 74, 50, 48, 58 %).
 
+## Bots that retreat (11.8)
+
+In the game, or `hexenlicht.exe -dedicated 4 +map ravdm4` joined from `glh2.exe`:
+
+1. `bot_skill 3`: hurt a bot until it has less than 50 health and no flask: it
+   runs off, mostly facing you and shooting, and comes back healed.
+   `bot_info` says "retreats from" and your name.
+2. Corner one: it fights on.
+3. Follow an Assassin through a passage, or a Crusader: a tripwire, or a glyph
+   that explodes where he was.
+4. `bot_skill 0`: nobody retreats.
+
+Four bots, two of which may retreat, the other two not (the slots swapped every
+other match, the classes the same), 10 minutes on each of ravdm1 to ravdm5:
+
+| | Normal, 60 matches: without | with | Expert, 40 matches: without | with |
+|---|---|---|---|---|
+| Kills | 1850 | 1814 | 1664 | 2212 |
+| Deaths | 2161 | 1926 | 2479 | 1731 |
+| Died after its health fell under 35 with an enemy in sight | 73 % | 61 % | 87 % | 67 % |
+
+A difference of 8 % in kills over 20 matches can be chance: that much came out
+with nobody retreating. Normal gains little as it leaves late (0.8 s) and
+misses 3 chances of 10. On `ravdm1` the kills
+didn't change at either skill.
+
+At Normal, of the bots that met an enemy 2 s or more after a retreat 58 % had
+healed by 10 or more, 5 % had a better weapon for the first time, 37 %
+neither. 5 % of the retreats began within 2 s of the last one's end.
+
+Used while retreating, a match of four bots, on the maps that have it: the boots
+0.4 to 1.9 times at Normal and 0.9 to 3 at Expert, the disc up to 0.6 and 5.8,
+invisibility up to 0.2 and 0.9, the Crusader's bomb up to 0.2 and 0.9, the
+Assassin's tripwire up to 0.2 and 2. In the 40 Expert matches her tripwires hit
+enemies on 18 occasions and herself on 6, the bombs enemies on 5 and himself never.
+
+Kills of skill 0 / 1 / 2 / 3 as above, eight matches a map: 158 / 406 / 839 /
+1510; skill 3 had the most in 29 of the 40.
+
+Discs are still picked up far more often than used (52 a match on `ravdm2` at
+Normal): the bots don't go for a fourth, but walk over them.
+
 ## Bot routes (11.3)
 
 What they are: [NAVIGATION.md](NAVIGATION.md). Without the game, on a map

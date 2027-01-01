@@ -131,6 +131,43 @@ int BotRoute_Goal (int slot)
 	return routes[slot].num ? routes[slot].goal : -1;
 }
 
+/* Does a player who walks there touch the line from a to b (level, at some
+ * height over the floor)? */
+qboolean Route_Crosses (const float *from, const float *to, const float *a, const float *b)
+{
+	float	x = to[0] - from[0], y = to[1] - from[1], len = sqrt (x * x + y * y);
+	float	dx = b[0] - a[0], dy = b[1] - a[1], across, t, u;
+
+	if (len < 1)
+		return false;
+	x *= (len + 24) / len;		/* the player's box goes ahead */
+	y *= (len + 24) / len;
+	across = x * dy - y * dx;
+	if (fabs (across) < 1)
+		return false;		/* side by side */
+	t = ((a[0] - from[0]) * dy - (a[1] - from[1]) * dx) / across;
+	u = ((a[0] - from[0]) * y - (a[1] - from[1]) * x) / across;
+	if (t < 0 || t > 1 || u < 0 || u > 1)
+		return false;
+	return fabs (from[2] + q_min(t, 1) * (to[2] - from[2]) + 28 - a[2]) < 60;
+}
+
+qboolean BotRoute_Crosses (int slot, const float *a, const float *b)
+{
+	const botroute_t	*r = &routes[slot];
+	const float		*from = sv_player->v.origin;
+	int			i;
+
+	for (i = r->cur; i < r->num; i++)
+	{
+		if (r->legs[i].type == NAV_TELEPORT ? Route_Crosses (from, r->legs[i].via, a, b) :
+							Route_Crosses (from, r->legs[i].pos, a, b))
+			return true;
+		from = r->legs[i].pos;
+	}
+	return false;
+}
+
 /* The next leg begins: how long may it take? */
 static void Route_StartLeg (botroute_t *r, int leg)
 {
