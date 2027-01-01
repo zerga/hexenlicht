@@ -1506,6 +1506,64 @@ Defender (two buttons, a trapdoor and a teleporter) 4 times each,
 `ravdm2`'s two halves of weapon 4 in the gaps 13 times (before: 1 to 3, by
 accident).
 
+## Bots and artifacts (11.7)
+
+In the game, or `hexenlicht.exe -dedicated 4 +map ravdm2` joined from `glh2.exe`:
+
+1. Hurt a bot that has collected Quartz Flasks: it uses one in the fight.
+2. Turn a bot that carries a Tome of Power into a sheep: it is itself again after
+   a moment (not always at skill 0 and 1).
+3. `ravdm3`: watch the boots of speed at 0 960: a bot that takes them rides
+   the lift up, waits an instant at the edge, and jumps through the Tome of Power.
+4. `bot_skill 0`: only flasks and Tomes are used.
+
+Damage a second with the Tome, measured as for 11.5 (skill 3, unlimited mana,
+standing / running to and fro, means over 60 to 900 units):
+
+| Class | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|
+| Paladin | 48 / 47 | 66 / 59 | 37 / 35 | 145 / 116 |
+| Crusader | 4 / 9 | 76 / 40 | 0 / 14 | 132 / 131 |
+| Necromancer | 48 / 37 | 114 / 128 | 129 / 101 | 71 / 53 |
+| Assassin | 46 / 33 | 145 / 47 | 78 / 29 | 207 / 210 |
+
+Four bots, one of each skill, 10 minutes, eight matches a map: kills of skill
+0 / 1 / 2 / 3 per match, before (11.6) and after:
+
+| Map | before | after |
+|---|---|---|
+| ravdm1 | 5 / 9 / 19 / 31 | 5 / 8 / 19 / 34 |
+| ravdm2 | 4 / 10 / 20 / 28 | 2 / 6 / 18 / 32 |
+| ravdm3 | 8 / 17 / 22 / 32 | 7 / 16 / 29 / 31 |
+| ravdm4 | 6 / 19 / 31 / 44 | 6 / 14 / 30 / 44 |
+| ravdm5 | 8 / 16 / 29 / 28 | 7 / 17 / 25 / 34 |
+
+One seed's match can go either way: whoever holds the best weapon and the
+artifacts keeps them. Skill 3 had the most kills in 28 of the 40, skill 2 in 10.
+
+Uses per match, four bots of skill 1, six matches a map:
+
+| Artifact | ravdm1 | ravdm2 | ravdm3 | ravdm4 | ravdm5 |
+|---|---|---|---|---|---|
+| Quartz Flask | 29.8 | 18.3 | 7.8 | 0 | 6.2 |
+| Tome of Power | 11 | 14.8 | 12.5 | 15.5 | 13.3 |
+| Icon of the Defender | 3 | 3.5 | 3.8 | 4.7 | 0 |
+| Krater of Might | 0.3 | 4 | 1 | 2 | 0 |
+| Disc of Repulsion | 0.8 | 5.7 | 7.8 | 4.2 | 1 |
+| Polymorph | 4.5 | 2.5 | 4.2 | 6.3 | 3.8 |
+| Boots of speed, in a fight | 1 | 0 | 3 | 3.7 | 3 |
+| Boots of speed, for the jump | 0 | 0 | 3.5 | 0 | 0 |
+| Invisibility | 7.7 | 5 | 4.2 | 0 | 0 |
+| Glyph | 5.2 | 8.2 | 8.2 | 13 | 10.3 |
+| Chaos Device | 1.5 | 1.5 | 2.7 | 4 | 0 |
+| Force Cube | 0 | 0 | 8.2 | 0 | 0 |
+
+`ravdm3`'s Tome of Power at 0 576 316 was taken 4 times a match. Of 37
+bots turned into sheep while they carried a Tome 14 were free within 1.5 s, of 31
+chained with a disc or Chaos Device 18 (all skills together; the rest were later
+or missed it); without one next to none were. The share of its life a bot has a better weapon
+is as before within 5 points (ravdm1 to 5: 64, 74, 50, 48, 58 %).
+
 ## Bot routes (11.3)
 
 What they are: [NAVIGATION.md](NAVIGATION.md). Without the game, on a map

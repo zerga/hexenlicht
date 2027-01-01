@@ -28,6 +28,7 @@ typedef struct
 	float		up;		/* the same, swimming */
 	qboolean	jump;
 	qboolean	face;		/* only works looking that way: a rim to climb */
+	qboolean	haste;		/* waits for the boots of speed to be used: a jump needs them */
 	qboolean	plain;		/* walking on open floor, no waiting and no care needed */
 	int		hit;		/* edict number of a door or button to hit first, 0 = none */
 } botsteer_t;

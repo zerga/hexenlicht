@@ -2086,9 +2086,9 @@ static float LeapPast (const float *a, const float *dir, float speed, float rise
 
 /* For a box in the air: the point to jump from, and the jump: straight up, or
  * else toward it and on to a floor behind it. -1 = none */
-int Nav_LeapIn (const float *mins, const float *maxs, nav_leg_t *leap)
+int Nav_LeapIn (const float *mins, const float *maxs, float haste, nav_leg_t *leap)
 {
-	float	mid[3], top[3], d, best_dist = 1e9f;
+	float	mid[3], top[3], d, best_dist = 1e9f, most = haste ? haste : RUN_SPEED;
 	int	i, hit, best = -1;
 	config_t	cfg;
 	nav_trace_t	tr;
@@ -2100,7 +2100,7 @@ int Nav_LeapIn (const float *mins, const float *maxs, nav_leg_t *leap)
 	leap->type = NAV_JUMP;
 	leap->press = leap->mover = -1;
 	Set (mid, (mins[0] + maxs[0]) / 2, (mins[1] + maxs[1]) / 2, (mins[2] + maxs[2]) / 2);
-	for (i = 0; i < nav.num_nodes; i++)
+	for (i = 0; !haste && i < nav.num_nodes; i++)
 	{
 		const node_t	*n = &nav.nodes[i];
 
@@ -2126,10 +2126,10 @@ int Nav_LeapIn (const float *mins, const float *maxs, nav_leg_t *leap)
 		const node_t	*n = &nav.nodes[i];
 		float		dir[3], back[3], speed, dist = Dist2D (n->pos, mid);
 
-		if (n->mover >= 0 || !n->ground || n->wet || dist < 1 || dist > 300 || dist >= best_dist)
+		if (n->mover >= 0 || !n->ground || n->wet || dist < 1 || dist > (haste ? 500 : 300) || dist >= best_dist)
 			continue;
 		Set (dir, (mid[0] - n->pos[0]) / dist, (mid[1] - n->pos[1]) / dist, 0);
-		for (speed = WALK_SPEED; speed <= RUN_SPEED; speed += RUN_SPEED - WALK_SPEED)
+		for (speed = haste ? haste : WALK_SPEED; speed <= most; speed += RUN_SPEED - WALK_SPEED)
 		{
 			move_t	m;
 
@@ -2174,7 +2174,7 @@ static int ItemNode (const ent_t *e)
 			best = i;
 		}
 	}
-	return (best < 0 && nav.ready && (e->flags & 1)) ? Nav_LeapIn (mins, maxs, &leap) : best;
+	return (best < 0 && nav.ready && (e->flags & 1)) ? Nav_LeapIn (mins, maxs, 0, &leap) : best;
 }
 
 /* a point at each item no point touches yet, from the ones around it */
@@ -2867,6 +2867,26 @@ void Nav_PrintRoute (const nav_leg_t *legs, int num, float seconds)
 	Print ("%d points, about %.1f seconds\n", num, seconds);
 }
 
+/* Can that item, in the air, be had with the boots, and are there any? */
+static int WithBoots (const ent_t *e, const float *from)
+{
+	float		mins[3], maxs[3];
+	nav_leg_t	leap;
+	int		i, n;
+
+	for (i = 0; i < nav.num_ents && !Is (&nav.ents[i], "art_haste"); i++)
+		;
+	if (i == nav.num_ents || !(e->flags & 1))
+		return 0;
+	ItemBox (e, mins, maxs);
+	n = Nav_LeapIn (mins, maxs, NAV_HASTE_SPEED, &leap);
+	i = NodeNear (from, 1);
+	if (n < 0 || i < 0)
+		return 0;
+	Search (i, -1);
+	return search.st && Reached (n);
+}
+
 int Nav_Check (void)
 {
 	int		spawns[256], num_spawns = 0, num_items = 0, bad = 0, any, i, j;
@@ -2919,6 +2939,11 @@ int Nav_Check (void)
 		const ent_t	*e = &nav.ents[items[j]];
 		int		n = ItemNode (e), back = 0;
 
+		if (n < 0 && num_spawns && WithBoots (e, nav.ents[spawns[0]].origin))
+		{
+			Print ("%s at %.0f %.0f %.0f: only with the boots of speed\n", e->classname, e->origin[0], e->origin[1], e->origin[2]);
+			continue;
+		}
 		if (seen[j] < num_spawns)
 		{
 			Print ("%s at %.0f %.0f %.0f: reached from %d of %d spawns\n", e->classname, e->origin[0], e->origin[1], e->origin[2], seen[j], num_spawns);
