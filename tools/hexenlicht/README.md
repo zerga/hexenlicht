@@ -13,6 +13,7 @@ or `Hexenlicht-data` next to the repository.
 | Script | What it does |
 |---|---|
 | `hl_run.ps1` | runs `hexenlicht.exe` or `glh2.exe` with a test script from the data folder, with a timeout |
+| `bots_run.ps1` | runs a deathmatch server (`hexenlicht.exe -dedicated`) with no people for a set game time, empty or with `-Bots n`, and reports the log's errors as `PASS` or `FAIL` (11.2; [TESTING.md](../../docs/hexenlicht/TESTING.md) "Bot matches (11.2)") |
 | `resize_test.ps1` | resizes, maximizes and restores the window from outside while a test script runs |
 | `perf_baseline.ps1` | measures the GPU timers (`vk_profiler`, `vk_benchmark 1`) at demo1's and the cathedral's starts for each window size and prints markdown tables; `-Presets` the Renderer Settings page's quality presets (6.10) |
 | `calib_shots.ps1`, `bookmarks.txt` | matched screenshots of `glh2` and Hexenlicht at the calibration bookmarks: both load the same savegame (4.9) |

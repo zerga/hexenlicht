@@ -1667,6 +1667,35 @@ wp_weapon2` and follow the dots; `nav_hide`. The log ends with validation
   frame of `+right`. `chase_active 1`, `bf` (view blend), `r_dumpscene`.
 - Most monsters stand until they notice the player — in GL too.
 
+## Bot matches (11.2)
+
+`tools\hexenlicht\bots_run.ps1` runs a deathmatch server with no people for a
+set game time and ends with `PASS` or `FAIL` (exit code 0 or 1):
+
+    tools\hexenlicht\bots_run.ps1 -Map ravdm1 -Minutes 10
+
+- It needs a build and your game data (found as `hl_run.ps1` does). The server
+  is `hexenlicht.exe -dedicated`: a console window, no Vulkan, so no
+  validation line in the log. It reads no config but the script's own
+  `data1\bots_run.cfg`, deleted afterwards.
+- `-Bots n` adds *n* bots with `bot_add` (11.1) and expects them all in the
+  final `status`; a build without the command fails and says so. Without it
+  the map runs empty, which tests the server and the map. This is the place to
+  add what bots need (classes, skill, more checks). `-Slots` (8) is the number
+  of player slots, `-Portals` the mission pack.
+- A frame is 0.05 s of game time, as on a dedicated server. The engine runs at
+  most 72 frames per second, so 10 minutes take about 3; `-RealTime` runs at
+  normal speed.
+- It fails on a fatal error (a game script's too), a map that didn't load or
+  changed, a missing bot, an unknown command, a buffer overflow or a server
+  that doesn't quit, and prints the log's lines (with a script error's call
+  stack). Don't go by the server's exit code: it is 0 when the map is missing.
+- Nothing ends the match early: no time or frag limit, and `noexit 1` kills a
+  bot that walks into an exit. The scoreboard after a level only goes away
+  when a person presses a button, so a run whose bots stand there at the end
+  fails (retail `progs.dat` may not know `noexit`).
+- The server listens on 127.0.0.1 only, so nobody joins from the network.
+
 ## Config safety
 
 - Before tests, back up `data1\config.cfg`, `data1\hexenlicht.cfg` and
